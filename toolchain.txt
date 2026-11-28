@@ -1,0 +1,42 @@
+Z7X Browser v1.0.0 build toolchain
+
+Preferred audited build (Windows x64, Python 3.10+):
+    powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Bootstrap
+After the first download, the manual build is entirely offline:
+    powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+
+All tools are local to .toolchain/; no system PATH or registry is modified.
+OpenJDK 21.0.2 Windows x64 from download.java.net (official OpenJDK archive):
+https://download.java.net/java/GA/jdk21.0.2/f2283984656d49d69e91c558476027ac/13/GPL/openjdk-21.0.2_windows-x64_bin.zip
+Official SHA-256:
+b6c17e747ae78cdd6de4d7532b3164b277daee97c007d3eaa2b39cca99882664
+
+Android SDK Platform 35 revision 2, Build-Tools 35.0.0, Platform-Tools 37.0.3:
+https://dl.google.com/android/repository/repository2-1.xml
+Pinned archive URLs, publisher checksums and SHA-256 inventory are recorded by
+scripts/bootstrap.py in .toolchain/artifacts.json.
+
+AndroidX WebKit 1.12.1 (Apache 2.0), annotation-jvm 1.8.1 and
+annotation-experimental 1.4.1 from Google's official Android Maven repository.
+The manual build shrinks unused AndroidX APIs with R8 while preserving the
+official Chromium support-library boundary interface keep rules. It does not
+embed or replace the system WebView engine.
+
+Manual pipeline: aapt2 -> javac (Java 8 bytecode, Android 35 boot classes) ->
+R8 -> zipalign -> apksigner v1/v2/v3 -> signature/badging/alignment verification.
+minSdkVersion=21; targetSdkVersion=35. No app native libraries: the same APK
+supports ARMv7, ARM64, x86 and x86_64 when the Android system has WebView.
+
+Release signing:
+The first manual build creates signing/z7x-release.jks and password.txt.
+These files are private and ignored by source control. They are deliberately
+excluded from any source archive. Back them up privately; retain the same key
+to install future updates over this release. The key is NOT an Android debug
+key and no default/shared password is used. Never distribute password.txt.
+
+Optional Android Studio path:
+The standard Gradle files use AGP 8.7.3 (Gradle 8.9, JDK 17+). Use Android
+Studio's normal Gradle distribution. No Gradle wrapper binary is included;
+the recommended script above avoids Gradle/Maven dependency resolution.
+An Android Studio release build requires your own configured signing identity;
+the delivered APK is produced by scripts/build.py with the persistent local key.

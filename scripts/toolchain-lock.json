@@ -1,0 +1,59 @@
+{
+  "toolchain": [
+    {
+      "name": "jdk",
+      "url": "https://download.java.net/java/GA/jdk21.0.2/f2283984656d49d69e91c558476027ac/13/GPL/openjdk-21.0.2_windows-x64_bin.zip",
+      "algorithm": "sha256",
+      "checksum": "b6c17e747ae78cdd6de4d7532b3164b277daee97c007d3eaa2b39cca99882664",
+      "destination": "jdk",
+      "sha256": "b6c17e747ae78cdd6de4d7532b3164b277daee97c007d3eaa2b39cca99882664"
+    },
+    {
+      "name": "platform",
+      "url": "https://dl.google.com/android/repository/platform-35_r02.zip",
+      "algorithm": "sha1",
+      "checksum": "0bb560a90a7a2cbd0dd8348224d518b638fe7949",
+      "destination": "sdk/platforms/android-35",
+      "sha256": "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0"
+    },
+    {
+      "name": "build-tools",
+      "url": "https://dl.google.com/android/repository/build-tools_r35_windows.zip",
+      "algorithm": "sha1",
+      "checksum": "af059bb67cf7786f45ee0db85e2d24985df1b4b6",
+      "destination": "sdk/build-tools/35.0.0",
+      "sha256": "5753c679a1b90bcf6fbc9945a2ce39dfb9e74f1df0831a1e1866ae5b594326f0"
+    },
+    {
+      "name": "platform-tools",
+      "url": "https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip",
+      "algorithm": "sha1",
+      "checksum": "7fea85bc18d0480bc81d3603952d666f49496e5a",
+      "destination": "sdk/platform-tools",
+      "sha256": "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d"
+    }
+  ],
+  "libraries": [
+    {
+      "name": "webkit",
+      "url": "https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.12.1/webkit-1.12.1.aar",
+      "algorithm": "sha1",
+      "checksum": "952ea5c16ab05a40f3b95c68e38c56cdc1ef2e97",
+      "sha256": "18a0a51ad129e0c8563f031d46c8a7e61169f56ae84e562a0d75686941262111"
+    },
+    {
+      "name": "annotation",
+      "url": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+      "algorithm": "sha1",
+      "checksum": "b8a16fe526014b7941c1debaccaf9c5153692dbb",
+      "sha256": "9aab326d9492800991854360ac248f493ce7f7c3183519309b78ace9e240f6f6"
+    },
+    {
+      "name": "annotation-experimental",
+      "url": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.1/annotation-experimental-1.4.1.aar",
+      "algorithm": "sha1",
+      "checksum": "7851235e2a16ce50270a74b555edaf9209b42864",
+      "sha256": "6bd4c7c7476f8260cd3bdbb81183583e93fc9f790c27dea7dc314181cbf87aa0"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.lantern.tvbrowser'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.lantern.tvbrowser'
+        minSdk 21
+        targetSdk 35
+        versionCode 8
+        versionName '1.2.1'
+    }
+    sourceSets { main.java.srcDirs += '../shared/src' }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

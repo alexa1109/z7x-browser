@@ -1,0 +1,61 @@
+{
+  "serial": "emulator-5582",
+  "checks": [
+    "HTTP proxy page reached origin",
+    "HTTP proxy logged the absolute nonloopback target URL",
+    "Origin confirms proxied request marker",
+    "D-pad right and short center clicked the JavaScript fixture",
+    "Long center opens browser tools",
+    "Closed HTTP proxy port produces no direct origin request",
+    "SOCKS5 proxy page reached origin",
+    "SOCKS5 handshake recorded correct destination",
+    "Closed SOCKS proxy port produces no direct origin request",
+    "Future schema startup blocks hardware-menu editing",
+    "No fatal Android runtime exception"
+  ],
+  "webview": "Current WebView Update Service state\r\n  Fallback logic enabled: false\r\n  Multiprocess enabled: true\r\n  Current WebView package (name, version): (com.android.webview, 83.0.4103.120)\r\n  Minimum targetSdkVersion: 30\r\n  Minimum WebView version code: 410412056\r\n  Number of relros started: 2\r\n  Number of relros finished: 2\r\n  WebView package dirty: false\r\n  Any WebView package installed: true\r\n  Preferred WebView package (name, version): (com.android.webview, 83.0.4103.120)\r\n  WebView packages:\r\n    Valid package com.android.webview (versionName: 83.0.4103.120, versionCode: 410412056, targetSdkVersion: 30) is  installed/enabled for all users",
+  "origin_requests": [
+    {
+      "path": "/http-proxy",
+      "via_http_proxy": "yes",
+      "time": 1795188094.6236196
+    },
+    {
+      "path": "/favicon.ico",
+      "via_http_proxy": "yes",
+      "time": 1795188094.8845909
+    },
+    {
+      "path": "/socks-proxy",
+      "via_http_proxy": "",
+      "time": 1795188107.5055437
+    },
+    {
+      "path": "/favicon.ico",
+      "via_http_proxy": "",
+      "time": 1795188107.760567
+    }
+  ],
+  "http_proxy_requests": [
+    {
+      "absolute_url": "http://10.0.2.2:8765/http-proxy",
+      "time": 1795188094.6236196
+    },
+    {
+      "absolute_url": "http://10.0.2.2:8765/favicon.ico",
+      "time": 1795188094.8730803
+    }
+  ],
+  "socks_connects": [
+    {
+      "host": "10.0.2.2",
+      "port": 8765,
+      "time": 1795188107.50404
+    },
+    {
+      "host": "10.0.2.2",
+      "port": 8765,
+      "time": 1795188107.7560563
+    }
+  ]
+}
