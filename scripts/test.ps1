@@ -40,18 +40,20 @@ $sources = @(
     'app\src\main\java\com\lantern\tvbrowser\HomeShortcuts.java',
     'app\src\main\java\com\lantern\tvbrowser\BrowserStore.java',
     'app\src\main\java\com\lantern\tvbrowser\GoogleBookmarkSync.java',
+    'proxy\src\main\java\com\lantern\tvproxy\ProxyProfileStore.java',
     'tests\UrlUtilsTest.java',
     'tests\BrowserTabsTest.java',
     'tests\HomeShortcutsTest.java',
     'tests\GoogleBookmarkSyncTest.java',
-    'tests\BrowserStoreTest.java'
+    'tests\BrowserStoreTest.java',
+    'tests\ProxyProfileStoreTest.java'
 ) | ForEach-Object { Join-Path $projectRoot $_ }
 $compileArguments = @('-encoding', 'UTF-8', '--release', '8', '-Xlint:-options', '-cp', $jsonJar, '-d', $outputPath) + $sources
 & $javac @compileArguments
 if ($LASTEXITCODE -ne 0) { throw "Host-test compilation failed with exit code $LASTEXITCODE" }
 
 $classPath = $outputPath + [System.IO.Path]::PathSeparator + $jsonJar
-foreach ($test in @('UrlUtilsTest', 'com.lantern.tvbrowser.BrowserTabsTest', 'com.lantern.tvbrowser.HomeShortcutsTest', 'com.lantern.tvbrowser.GoogleBookmarkSyncTest', 'BrowserStoreTest')) {
+foreach ($test in @('UrlUtilsTest', 'com.lantern.tvbrowser.BrowserTabsTest', 'com.lantern.tvbrowser.HomeShortcutsTest', 'com.lantern.tvbrowser.GoogleBookmarkSyncTest', 'BrowserStoreTest', 'com.lantern.tvproxy.ProxyProfileStoreTest')) {
     & $java '-cp' $classPath $test
     if ($LASTEXITCODE -ne 0) { throw "$test failed with exit code $LASTEXITCODE" }
 }

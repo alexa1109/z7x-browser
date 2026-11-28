@@ -14,8 +14,6 @@ import java.net.URL;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 /** TV-first local profile manager. FlClash remains the separately licensed VPN core. */
 public final class ProxyActivity extends Activity {
@@ -24,6 +22,7 @@ public final class ProxyActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final List<Profile> profiles = new ArrayList<>();
     private File root;
+    private ProxyProfileStore profileStore;
     private LinearLayout rows;
     private TextView status;
     private int selected = -1;
@@ -33,7 +32,7 @@ public final class ProxyActivity extends Activity {
         Profile(String id, String name, String source) { this.id=id; this.name=name; this.source=source; }
     }
     @Override public void onCreate(Bundle state) {
-        super.onCreate(state); root = new File(getFilesDir(), "profiles"); root.mkdirs();
+        super.onCreate(state); root = new File(getFilesDir(), "profiles"); profileStore = new ProxyProfileStore(root);
         LinearLayout page = new LinearLayout(this); page.setOrientation(1); page.setPadding(40,24,40,24); page.setBackgroundColor(0xff10171d);
         ScrollView scroll = new ScrollView(this); scroll.addView(page); setContentView(scroll);
         TextView title = text("灯塔代理 TV", 28); page.addView(title);
@@ -50,18 +49,27 @@ public final class ProxyActivity extends Activity {
     private void button(LinearLayout parent,String name,View.OnClickListener listener) { Button b=new Button(this); b.setText(name); b.setTextSize(18); b.setMinHeight(64); b.setOnClickListener(listener); parent.addView(b,new LinearLayout.LayoutParams(-1,72)); }
     private void say(String s) { runOnUiThread(()->status.setText(s)); }
     private void error(Exception e) { String m=e.getMessage(); say(m!=null && m.startsWith("HTTP ") ? "订阅更新失败（"+m+"），原配置已保留" : m!=null && (m.startsWith("配置")||m.startsWith("文件")||m.startsWith("地址")) ? m : "操作失败，请检查网络或配置格式；原配置已保留"); }
-    private File index() { return new File(root,"profiles.json"); }
     private File config(Profile p) { return new File(root,p.id+".yaml"); }
     private void load() {
         profiles.clear();
-        try { if(index().exists()) { JSONArray a=new JSONArray(read(index(),1024*1024)); for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i); String id=o.getString("id"); if(id.matches("[a-f0-9]{16}")&&config(new Profile(id,""," ")).isFile()) profiles.add(new Profile(id,o.optString("name","配置"),o.optString("source","")));} } }
-        catch(Exception ignored) { profiles.clear(); }
-        selected=profiles.isEmpty()?-1:Math.max(0,Math.min(selected,profiles.size()-1)); render(); say(profiles.isEmpty()?"暂无配置":"已加载 "+profiles.size()+" 个配置");
+        try {
+            ProxyProfileStore.LoadResult loaded = profileStore.load();
+            for (ProxyProfileStore.Profile profile : loaded.profiles) {
+                profiles.add(new Profile(profile.id, profile.name, profile.source));
+            }
+            selected=profiles.isEmpty()?-1:Math.max(0,Math.min(selected,profiles.size()-1));
+            render();
+            say(loaded.notice);
+        } catch(Exception e) {
+            selected=-1;
+            render();
+            say(e.getMessage() == null ? "加载配置失败，原始数据已保留" : e.getMessage());
+        }
     }
     private void persist() throws Exception {
-        JSONArray a=new JSONArray(); for(Profile p:profiles) a.put(new JSONObject().put("id",p.id).put("name",p.name).put("source",p.source));
-        File tmp=new File(root,"profiles.json.part"); write(tmp,a.toString().getBytes("UTF-8"));
-        if(!tmp.renameTo(index())) throw new Exception("配置已导入，但无法保存配置索引");
+        List<ProxyProfileStore.Profile> saved=new ArrayList<>();
+        for(Profile p:profiles) saved.add(new ProxyProfileStore.Profile(p.id,p.name,p.source));
+        profileStore.save(saved);
     }
     private void render() { if(rows==null)return; rows.removeAllViews(); for(int i=0;i<profiles.size();i++){final int n=i; Profile p=profiles.get(i); Button b=new Button(this); b.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); b.setText((i==selected?"● ":"○ ")+p.name+(p.source.isEmpty()?"\n本地文件":"\n"+host(p.source))); b.setMinHeight(72); b.setOnClickListener(v->{selected=n;render();say("已选择 "+p.name);}); rows.addView(b,new LinearLayout.LayoutParams(-1,82));} }
     private String host(String s){try{return new URL(s).getHost();}catch(Exception e){return "远程订阅";}}
@@ -80,7 +88,6 @@ public final class ProxyActivity extends Activity {
     private void exportToUri(String id,Uri uri){io.execute(()->{try{Profile p=null;for(Profile item:profiles)if(item.id.equals(id)){p=item;break;}if(p==null)throw new Exception("配置已不存在");try(InputStream in=new FileInputStream(config(p));OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new Exception("无法写入文件");byte[] b=SafeHttp.read(in,MAX_CONFIG);out.write(b);out.flush();}say("文件已导出。请在 FlClash 中选择配置文件导入，再选择此文件。");}catch(Exception e){error(e);}});}
     private void deleteSelected(){if(selected<0||selected>=profiles.size()){say("请先选择配置");return;}final int at=selected;Profile p=profiles.get(at);new AlertDialog.Builder(this).setTitle("删除配置").setMessage("确定删除“"+p.name+"”？").setPositiveButton("删除",(d,w)->io.execute(()->{File tomb=new File(root,p.id+".deleted");try{if(!config(p).renameTo(tomb))throw new Exception("无法暂存配置文件");profiles.remove(p);try{persist();}catch(Exception ex){profiles.add(Math.min(at,profiles.size()),p);tomb.renameTo(config(p));throw ex;}tomb.delete();selected=Math.min(at,profiles.size()-1);runOnUiThread(this::render);say("已删除");}catch(Exception e){error(e);}})).setNegativeButton("取消",null).show();}
     private void openFlClash(){try{Intent i=getPackageManager().getLaunchIntentForPackage("com.follow.clash");if(i==null)throw new Exception();startActivity(i);}catch(Exception e){say("未安装 FlClash，请先安装兼容版本");}}
-    private static byte[] read(File f,int max)throws Exception{try(InputStream in=new FileInputStream(f)){return SafeHttp.read(in,max);}}
     private static void write(File f,byte[] b)throws Exception{try(FileOutputStream out=new FileOutputStream(f)){out.write(b);out.getFD().sync();}}
     @Override public void onDestroy(){io.shutdownNow();super.onDestroy();}
 }

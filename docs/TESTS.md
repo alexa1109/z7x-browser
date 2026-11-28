@@ -21,6 +21,7 @@ BrowserTabs: 16 checks passed
 HomeShortcuts: 44 checks passed
 GoogleBookmarkSync: 5 checks passed
 BrowserStore: 435 checks passed
+ProxyProfileStore: 33 checks passed
 ```
 
 ## 范围
@@ -31,6 +32,7 @@ BrowserStore: 435 checks passed
 
 - `UrlUtilsTest`：中文搜索、域名与国际化域名、局域网 IP/端口、IPv6、输入归一化、危险协议转搜索、无效地址和显示域名。
 - `BrowserStoreTest`：收藏新增/更新/删除、标题长度、历史保留上限、收藏满额不淘汰、合并超额时不写入、一次完整合并写入、重复项、备份往返、损坏数据原文及恢复副本保留、不兼容数据版本只读、并发新增与导入不丢失数据。
+- `ProxyProfileStoreTest`：跨实例持久化、索引备份与损坏恢复、孤立 YAML 找回、无索引时的恢复，以及无法恢复时保留并拒绝覆盖损坏索引。
 
 这些检查在 JVM 中执行，使用 `tests/store-stubs` 下的最小 Android `Context` / `SharedPreferences` 替身。替身不在 `app/src`，不进入 APK；生产应用仍使用 Android 系统 `SharedPreferences` 和 `org.json`。测试输出位于忽略提交的 `build/host-tests`。
 

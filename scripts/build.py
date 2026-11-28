@@ -87,8 +87,8 @@ def signing_identity() -> tuple[Path, Path]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", default="1.2.1")
-    parser.add_argument("--version-code", type=int, default=8)
+    parser.add_argument("--version", default="1.2.2")
+    parser.add_argument("--version-code", type=int, default=9)
     args = parser.parse_args()
     for path in [JAVA, JAVAC, KEYTOOL, ANDROID, BUILD_TOOLS / "aapt2.exe", LIBRARIES / "webkit" / "classes.jar"]:
         if not path.exists():
