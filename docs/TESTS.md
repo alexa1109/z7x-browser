@@ -1,7 +1,60 @@
 # 自动化测试
 
+<a id="fix-135-20261201"></a>
+## 2026-12-01 · 1.3.5 / code 16 证据：PARTIAL_WITH_KNOWN_FAILURE
+
+当前 `dist/Z7X-Browser-v1.3.5.apk` 为 144366 bytes，SHA-256 `8c025669b47171283b81f862d8bca868cb334bfc2cc472d69cd87c7ff7c4c4c8`。构建默认参数为 1.3.5 / versionCode 16；宿主汇总报告中的既有 APK 哈希与该值一致。以下为读取原报告并按原始文件字节计算的校验值，报告位于忽略目录；公开文档不包含私有 URL、UI 或设备日志。`D/` 表示仓库下 `build/device-checks/`。
+
+| 报告 | 原始终态及范围 | SHA-256 |
+| --- | --- | --- |
+| `D/final-fix-20261201-host.json` | PASS；13 个检查组；全屏生命周期 7 场景 / 21 断言；基础数字检查 621 项及独立协议通过 | `921e31409bc55fe883dac5f8ef26dbdb58c280bd04b72e2bac1b17d466c0a0aa` |
+| `D/final-fix-20261201-host-r2.json` | 最后独立 PASS；15 组；33 份生产源前后哈希一致；32 份 Python 编译检查未写 pyc | `0ec39631ebcb79d6c9e035a4c567192e844989400a4483b02b15f7f20fccc472` |
+| `D/final-fix-20261201-navigation-browser-result.json` | PASS；本地 DOM fixture 31 项；`public_result=NOT_RUN` | `e6e283cc4fd6e376ed789e76e3da3f061a34bb4341f76b1f78f2b086eddfc31d` |
+| `D/fullscreen-owner-135-r1-four-window-fullscreen-result.json` | 模拟器 FAIL；4 项后在 `fullscreen_owner_closes_itself` 阶段失败；返回 Main，`cleanup_errors=[]` | `f33617429935950744d83e0bc8f3d390a49469e69e8901daddd3f77ae975d146` |
+| `D/fullscreen-owner-135-r2-four-window-fullscreen-result.json` | 模拟器 PASS；12 项；返回 Main，`cleanup_errors=[]`；未验证视频解码 | `d9c54bf1258576b7abb5578515cb369531283e84b1d06069bec62ba2156b156e` |
+| `D/physical-fullscreen-owner-135-r1-four-window-fullscreen-result.json` | 实机 PASS；12 项；返回 Main，`cleanup_errors=[]`；未验证视频解码 | `6f787331e7a27f903877a83ee12a5ffec7d87d239e277d99a1b7cd527e52847b` |
+| `D/final-fix-20261201-physical-sequential-r1-four-window-result.json` | 实机 `passed=true`；37 项；逐路模式，未测试同时播放 | `a750de64f404c7c9c8213c70abd3d87cfc622d17e3ea89082064c981ef6ec323` |
+| `D/final-fix-20261201-physical-simultaneous-r1-four-window-result.json` | 实机 `passed=false`；13 项后失败；一路完整缓冲后错误 3 并暂停 | `c5817337bf60e00674f46d59108de6bc6244a6674e77e61319e6159ab370444d` |
+| `D/final-fix-single-page-four-r1.json` | ERROR / RuntimeError；组件名保护，0 次播放观察；`cleanup_errors=[]` | `f13d238c1bda5dafb37d62dfe8faef4bfcee73e2ca0ac7ceeef396289765de68` |
+| `D/final-fix-single-page-four-r2.json` | FAIL；4 次逐源点击观察，`all_four_advance_without_error=false`；`cleanup_errors=[]` | `64581cc0ef805a797fce795b2188f889c06997519e912d9ab537cbe087d8e791` |
+| `D/final-fix-plain-webview-four-r1.json` | 临时纯 WebView QA ERROR / RuntimeError；未形成有效并发结论；`cleanup_errors=[]` | `c9807a52e5040703d48a89599b5bd775ed1716b6dd035a8d088021c28f58972d` |
+| `D/final-fix-plain-webview-observation-diagnostic-r1.json` | OBSERVED；启动 / 请求观测诊断；`cleanup_errors=[]`；不计视频 PASS | `3681a20892ea1615434436496e66f6480fc44333c4e99ccba3960f1a8844a7b4` |
+| `build/private/codecprobe/poster-compatibility-evidence.json` | 首轮 QA 兼容诊断：2 个 QA 进程 NPE 块；默认 poster 空 Bitmap；HTML 与原四视频断言未改 | `fd2295d54a4b377f12934f0328bb751b78229cfea81ba80e0ce79e75a34b6284` |
+| `D/final-fix-plain-webview-four-r2.json` | 有效 FAIL；直接 framework WebView，`all_four_advance_without_error=false`；`cleanup_errors=[]` | `e4c27ee32ef250692b45e7dafcb3c4eba663e31d7a820189d84e06eed52307ac` |
+| `D/final-fix-plain-webview-cleanup-r2.json` | QA 卸载 / 缺席读回、自有 r2 dump 缺席均 true；生产配置未改；无总 PASS 字段 | `7e4b5e1c1679530033ec8effe66c5a77d262b42ab657d60d3cd2057e83723681` |
+| `D/final-fix-20261201-codec-capabilities.json` | 能力声明：普通 AVC 4 实例、secure 1 实例，均声明支持 fixture 尺寸 / 帧率；无测试 PASS 字段 | `dfe92d4527b03d0b4f20f55e8407c2954ac99727c4e532bc8713523a28f3e23d` |
+| `D/final-fix-20261201-emulator-nav-remote-navigation-result.json` | FAIL / AssertionError；13 项已完成检查；`original_mode_restored=true` | `b5a4807a8cc07266dea12d57a6a44fba7d2692079fd6bdb16955adda5b8cf3dc` |
+| `D/final-fix-20261201-emulator-nav-r2-remote-navigation-result.json` | 独立 PASS；22 项；未跳过光标专项，`original_mode_restored=true`；无 `cleanup_errors` 字段 | `6c9f0cbdde759ca2398748a86bf5190a9724c744f390c50052001cf4bb670cc4` |
+| `D/final-fix-emulator-installed-hashes.json` | PASS；模拟器浏览器与管理器两项 `installed_matches_dist=true` | `c7f20fc6526a6e3d224f2af46e7b1facbc9821e999149e02965aaef78cb1c4ae` |
+| `D/final-fix-20261201-physical-nav-r1-remote-navigation-result.json` | FAIL / AssertionError；6 项后视频 time0；原模式恢复；两项清理错误保留 | `2b3d408f35aebe52e94b1ecd990b41838aa2bd13c756a46d4ef6fd5ed5e822e4` |
+| `D/final-fix-physical-installed-hashes.json` | PASS；实机浏览器与管理器两项 `installed_matches_dist=true` | `b590cce74421ac835d66099314c5ff1b278c9c3b78fcfb7d4cd509614cd1a535` |
+| `D/final-fix-physical-runtime-cleanup.json` | FAIL / RuntimeError；正文 / Main 可见，图像审阅未完成；管理器周期任务匹配 0 | `e4e75a79893e2dc52c3c22bfbf2c71607d201d4f12c36f8fd694521a587b7060` |
+| `D/final-fix-physical-runtime-cleanup-r2.json` | 限定 PASS；正常启动管理器后周期任务匹配 1、持久化 / 6 小时参数可见；公共页面与已知设备临时资源清理读回通过 | `99405eb20cde1c3a9678797577d0b7c4eb37ba4bfcd53633567350744af9f57d` |
+
+首轮宿主 13 个检查组是独立范围：四窗口翻页 31 checks、全屏生命周期 7 场景 / 21 checks、弹窗导航默认值 20 checks、查找对话框 79 assertions、Google 授权 20 cases / 127 assertions、遥控导航工具 9 checks、私有订阅工具 11 checks、Java 基础 621 项及 PhoneRemoteServer 协议、滚动 321 assertions、弹窗菜单翻页 67 assertions / 10 负对照、桌面 DOM fixture 31 checks、diff 检查及 31 份 Python 源码编译检查。不同检查组的范围可能重叠，不汇总成一个 Android 功能通过数量。
+
+最后 host-r2 独立 15 组 PASS：保留上述生产范围，导航驱动自测为 12 checks，新增媒体 fixture 自测 51 checks、全屏驱动自测 28 checks；公开 Python 编译检查为 32 份，`bytecode_written=false`。报告记录 33 份生产源及验证脚本运行前后未变，33 份生产源的报告哈希与最终读取的文件一致。首轮报告和当时的计数保留，不合并成一次连续运行。
+
+全屏归属专项使用独立 opener / 子页及 div 全屏，验证所属子页定时关闭后恢复格子、旧页面停止上报、格子被新弹窗复用、新页面再入全屏与原生 Back，最后返回单窗口浏览器；报告明确 `video_decoding_tested=false`、`navigation_mode_changed=false`。模拟器 r1 原 FAIL 保留，r2 不覆盖它。
+
+实机逐路和同时模式媒体均为 320×180、8 秒静音合成 H.264，170250 bytes，SHA-256 `e6628246294158f1ba2ce80f5c7f75f73fb6db9f452902fc512619e6c6f8aee4`。同时模式末态 `/3` 为 `errorCode=3`、`paused=true`、`readyState=4`、`buffered=[[0,8]]`；不能把已通过的 13 项当整套 PASS。逐路报告明确 `simultaneous_video_tested=false`。
+
+MainActivity / RemoteWebView 单页四视频 r2 记录四次 206、每次准备响应体长度 170250 bytes；四个 play promise 均 fulfilled、缓冲均 `[0,8]`。加入第四源后原第三个 video 出现错误 3 并暂停，其他三个继续推进。它仅说明复现不依赖 MultiWindow 布局，不是纯原生 WebView 或外部浏览器对照。
+
+随后直接 framework WebView 临时 QA 首轮 r1 在第一份 metrics 前 ERROR。仅筛选 QA 进程的诊断确认两次 `NullPointerException`，顶帧 `WebViewContentsClientAdapter.getDefaultVideoPoster:603` 对空 Bitmap 调用 `getWidth`；这是 QA 缺少默认 poster 的兼容缺陷，不能当解码结论。r2 仅补返回缓存 Bitmap 的 `WebChromeClient.getDefaultVideoPoster`，没有项目类、焦点逻辑或 JS 注入；HTML 与原四视频断言保持不变。
+
+纯 QA 有效 r2 收到 129 份 metrics，四次逐源按钮点击完成；第四源加入后 id2 错误 3 并暂停。最终前后两次观察中 id0 的 time 均为 6.712814、id1 均为 7.291639，二者 ready2；id3 time0、ready1、promise pending、buffer `[0,6.159]`。不能套用此前 Main 对照的“全部 promise fulfilled / 全部完整缓冲 / 余三路继续”。服务器只记录四次 206、每次准备体长 170250，未记录 completed 或断连，不能据此证明完整送达。QA 卸载、包缺席和自有 dump 缺席均已读回，生产配置未变。codec 元数据仍只是声明，Range 不是已证实根因，也不能唯一归因硬件或固定三路上限。
+
+模拟器导航 r2 独立 22 项 PASS，包含模式切换、真实进程重启后的模式持久化、网页翻页、视频全屏退出及代理面板检查，原模式已恢复；不称全程未重启，r1 原 FAIL 保留。实机完整导航 r1 为 FAIL：完成原生菜单、卡片确认、长按、地址编辑、短光标及四边 16 CSS 像素按钮共 6 项后，视频 time0 / paused=false 未推进；原 cursor 模式已恢复，reverse / UI dump 两项清理错误与随后 ADB 断联保留。
+
+模拟器与实机安装报告均确认浏览器 144366 bytes / SHA-256 `8c025669b47171283b81f862d8bca868cb334bfc2cc472d69cd87c7ff7c4c4c8`、管理器 37267 bytes / SHA-256 `84c86a807e13387205a1f4230a6402648a056ca746946a56377b7089d0ad2416` 精确匹配 dist。运行 / 清理 r1 的公开正文与 Main 前台已见，但截图因设备 Init wrapper 前缀未通过 PNG 门禁，图像审阅未完成，管理器 stopped 且周期任务匹配 0；原 FAIL 保留。r2 只按 PNG magic 定位并去除不超过 256 字节且以 Init wrapper 开头的传输前缀，本次为 45 字节，经 PIL 解码后审图；未修改页面。
+
+运行 / 清理 r2 正常启动管理器，未强制作业或更改订阅；匹配 1 个周期任务，PERSISTED 与 6 小时参数可见。三生产包保留、临时 QA 和已知自有设备文件缺席、forward / reverse 为 0，公开 HTTPS 正文、Main 前台和图像审阅确认，未见证书框，`cleanup_errors=[]`。`natural_six_hour_cycle_observed=false`，未证明自然 6 小时、stopped / force-stop 期间或重启后的自动调度。报告明确 `does_not_supersede_physical_navigation_failure=true`，该限定 PASS 不覆盖导航或并发视频 FAIL。
+
+当前仍有验收阻断。验收记录冻结时，最终上传与本地项目清理未执行，后续状态以外部收据为准；本节不作为已提交、已上传、已清理或全面稳定的证明。下方所有 1.3.4 历史计数、失败、跳过和未知项保留。
+
 <a id="physical-retest-20261201"></a>
-## 2026-12-01 · 分项验收证据：PARTIAL_WITH_KNOWN_FAILURE
+## 2026-12-01 · 1.3.4 历史分项验收证据：PARTIAL_WITH_KNOWN_FAILURE
 
 宿主基础数字检查共 **621 项 PASS**：UrlUtils 56、BrowserTabs 16、HomeShortcuts 44、GoogleBookmarkSync 5、BrowserStore 435、ProxyProfileStore 36、SubscriptionLink 29。PhoneRemoteServer 协议独立 PASS；私有订阅工具离线自测 11 项、遥控导航工具主机自测 9 项分别 PASS，不计入 621。下方各日期段中的历史 619 项仍对应当时运行，不追溯改写。
 

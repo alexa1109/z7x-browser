@@ -53,7 +53,9 @@ public final class MultiWindowActivity extends Activity {
     private int selected;
     private boolean selecting = true, destroyed, consumeCenterUp;
     private View video;
+    private RemoteWebView videoOwner;
     private WebChromeClient.CustomViewCallback videoCallback;
+    private boolean hidingVideo;
     private Bitmap videoPoster;
     private boolean handlingRendererFailure;
 
@@ -187,12 +189,14 @@ public final class MultiWindowActivity extends Activity {
                 if (pages[slot] == page) { close(slot); if (slot == selected) select(slot); }
             }
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (video != null) { callback.onCustomViewHidden(); return; }
-                video = view; videoCallback = callback;
+                if (destroyed || pages[slot] != page || hidingVideo || video != null || view == null) {
+                    finishVideoCallback(callback); return;
+                }
+                video = view; videoOwner = page; videoCallback = callback;
                 layout.setVisibility(View.GONE); root.addView(view, new FrameLayout.LayoutParams(-1, -1));
                 toast("返回键退出视频全屏；菜单键打开工具");
             }
-            @Override public void onHideCustomView() { hideVideo(); }
+            @Override public void onHideCustomView() { if (videoOwner == page) hideVideo(); }
         });
         s.setBlockNetworkLoads(false); // Main's process-wide proxy was applied before the launch grant.
         return page;
@@ -319,20 +323,34 @@ public final class MultiWindowActivity extends Activity {
             if (dialog.isShowing()) dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         });
     }
+    private static void finishVideoCallback(WebChromeClient.CustomViewCallback callback) {
+        if (callback == null) return;
+        try { callback.onCustomViewHidden(); }
+        catch (RuntimeException | LinkageError ignored) { } // A failed renderer must not block cleanup.
+    }
     private void hideVideo() {
         if (video == null) return;
-        root.removeView(video); video = null; layout.setVisibility(View.VISIBLE);
-        WebChromeClient.CustomViewCallback callback = videoCallback; videoCallback = null;
-        if (callback != null) callback.onCustomViewHidden();
+        final View hidden = video;
+        final WebChromeClient.CustomViewCallback callback = videoCallback;
+        // Invalidate the old session before provider callbacks can reenter.
+        // Reject reentrant shows until cleanup finishes, and never let an old
+        // page's onHideCustomView callback dismiss another page's fullscreen.
+        video = null; videoOwner = null; videoCallback = null; hidingVideo = true;
+        try {
+            root.removeView(hidden); layout.setVisibility(View.VISIBLE);
+        } finally {
+            try { finishVideoCallback(callback); } finally { hidingVideo = false; }
+        }
     }
     private void close(int slot) {
         paneScrollSaved[slot] = false; ++paneFocusTicket[slot];
         RemoteWebView page = pages[slot]; pages[slot] = null;
         if (page != null) {
+            if (videoOwner == page) hideVideo();
             page.stopInput(); page.stopLoading(); contents[slot].removeView(page);
             page.setWebChromeClient(null); page.setWebViewClient(null); page.destroy();
         }
-        if (!destroyed) { empty(slot); caption(slot); }
+        if (!destroyed && pages[slot] == null) { empty(slot); caption(slot); }
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (consumeCenterUp && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER && event.getAction() == KeyEvent.ACTION_UP) {

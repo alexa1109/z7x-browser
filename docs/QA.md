@@ -1,9 +1,42 @@
 # 验证记录与 Z7X 验收清单
 
-<a id="physical-retest-20261201"></a>
-## 2026-12-01 · 实机分项验收：PARTIAL_WITH_KNOWN_FAILURE
+<a id="fix-135-20261201"></a>
+## 2026-12-01 · 1.3.5 / code 16：PARTIAL_WITH_KNOWN_FAILURE
 
-本节记录本轮已确认结果；下方 2026-11-30 节及其冻结状态保留为历史证据，不覆盖原 FAIL、SKIP、中断及未知项。各专项独立执行，不合并成一次无中断全套 PASS。原报告路径和 SHA-256 见 [本轮测试记录](TESTS.md#physical-retest-20261201)。
+本节为当前 1.3.5 候选的独立分项记录。四窗口全屏归属修复已有宿主、模拟器和实机证据；四路同时播放及本轮完整实机导航仍有阻断，不将各次独立结果合并为全量稳定 PASS。验收记录冻结时，最终上传与本地项目清理未执行，后续状态以外部收据为准。下方 1.3.4 历史记录及所有原 FAIL、SKIP、中断继续保留。报告文件、终态与 SHA-256 见 [1.3.5 测试证据](TESTS.md#fix-135-20261201)。
+
+| 范围 | 实际结果 | 解释与边界 |
+| --- | --- | --- |
+| 当前浏览器产物 | 1.3.5 / versionCode 16；144366 bytes | SHA-256 `8c025669b47171283b81f862d8bca868cb334bfc2cc472d69cd87c7ff7c4c4c8`；产物身份不代替功能验收 |
+| 最后宿主汇总 r2 | 15 个检查组 PASS；基础数字检查 621 项、PhoneRemoteServer 协议独立通过 | 全屏生命周期 7 场景 / 21 断言；导航驱动 12、媒体 fixture 51、全屏驱动 28 项自测，32 份 Python 无 pyc，33 份生产源前后哈希一致；不重复合计或代替 Android 渲染 |
+| 模拟器 / 实机安装身份 | 两端浏览器及管理器均 `installed_matches_dist=true` | 浏览器为当前 1.3.5 APK；管理器 1.3.1；不代替功能验收，第三个生产包仅在运行 / 清理范围核对保留 |
+| 浏览器桌面 DOM fixture | 31 项 PASS；公开页面 NOT_RUN | 只限本地合成 fixture；不是实机或公开站点验证 |
+| 模拟器全屏归属 r1 | FAIL，4 项已完成检查；返回主浏览器，`cleanup_errors=[]` | 原始失败保留，不能由 r2 覆盖 |
+| 模拟器全屏归属 r2 | 12 项 PASS；返回主浏览器，`cleanup_errors=[]` | 验证全屏所属子页关闭、格子释放与复用、新会话及 Back；不测试视频解码 |
+| 实机全屏归属 r1 | 12 项 PASS；返回主浏览器，`cleanup_errors=[]` | 合成 div 全屏；未改导航模式；不等于四路视频同时播放通过 |
+| 实机四窗口逐路 r1 | `passed=true`，37 项检查 | 四路分别播放；`simultaneous_video_tested=false` |
+| 实机四窗口同时 r1 | `passed=false`，失败前 13 项检查 | 一路在 `buffered=[[0,8]]`、`readyState=4` 时出现 `errorCode=3` 并暂停；其余状态不能补成四路同时 PASS |
+| MainActivity / RemoteWebView 单页四视频 r1 / r2 | r1 ERROR、未播放；r2 FAIL，`all_four_advance_without_error=false` | r1 为组件名保护；r2 记录四次 206 / 每次准备体长 170250 bytes、play promise 均 fulfilled，原第三个视频错误 3 并暂停；两份 `cleanup_errors=[]` |
+| 直接 framework WebView QA r1 | ERROR，尚未形成有效并发媒体结论 | 缺少非 null 默认 poster 导致 provider NPE；首轮报告及独立诊断保留 |
+| 直接 framework WebView QA 有效 r2 | FAIL，`all_four_advance_without_error=false` | 无项目类 / 焦点注入，仅补缓存 Bitmap poster，HTML 与原断言未改；id2 错误 3 暂停，id0/1 最后停止推进且 ready2，id3 time0 / ready1 / promise pending / buffer `[0,6.159]` |
+| 临时纯 WebView QA 清理 | 卸载成功、包缺失、自有 r2 UI dump 缺失均 true | `production_configuration_changed=false`；限该临时 QA，不表示本地项目已删除 |
+| 系统 codec 元数据 | 普通 AVC 最大实例数声明为 4，secure 为 1；声明支持 fixture 尺寸 / 帧率 | 仅能力元数据，不是实测并发保证；不能据此认定硬件只支持三路 |
+| 模拟器导航 r1 | FAIL，13 项已完成检查；`original_mode_restored=true` | 原失败保留；报告没有 `cleanup_errors` 字段，不推断清理零错误 |
+| 模拟器导航 r2 | 独立 PASS，22 项；`original_mode_restored=true` | 未跳过光标专项，包含真实进程重启后的模式持久化；不称全程未重启；无 `cleanup_errors` 字段 |
+| 实机完整导航 r1 | FAIL，完成 6 项；`original_mode_restored=true` | 前置遥控操作通过后视频 time0 / paused=false；`cleanup_errors` 两项为 reverse / UI dump；后续读回不覆盖该 FAIL |
+| 实机运行 / 清理 r1 | FAIL；公开正文和 Main 前台可见，图像审阅未完成；周期任务匹配 0 | PNG 门禁拒绝截图的设备传输前缀；管理器处于 stopped，不能声称重启后周期任务自动保持通过 |
+| 实机运行 / 清理 r2 | 限定 PASS，`cleanup_errors=[]` | 正常启动管理器后匹配 1 个周期任务，PERSISTED / 6 小时参数可见；三生产包保留，QA 与已知自有临时文件缺席，forward / reverse 为 0；公开 HTTPS 正文、前台及图像审阅通过，未见证书框 |
+
+当前生产修复限定于四窗口全屏所属页面及回调生命周期，不是媒体解码问题的根因修复。逐路与同时播放均使用相同的 320×180、8 秒静音合成 H.264（170250 bytes，SHA-256 `e6628246294158f1ba2ce80f5c7f75f73fb6db9f452902fc512619e6c6f8aee4`），不外推高清视频、DRM、真实账号或长时间稳定。
+
+MainActivity / RemoteWebView 对照说明复现不依赖 MultiWindow 布局；不含项目类和焦点注入的直接 framework WebView 有效 r2 也复现并发失败，可继续调查 provider / codec / 设备媒体资源路径，但不能唯一归因于硬件或固定三路上限。两种对照的状态不同：纯 QA 中并非全部 promise fulfilled 或全部缓冲完整，其他三路也未在最后区间持续推进。纯 QA 的四次 206 只记录每次准备体长 170250，未记录 completed，不能宣称完整送达；HTTP Range 不是已证实根因。历史零进度、重启后单路恢复及错误 3 分别保留，不串成已证实因果链。
+
+运行 / 清理 r2 的截图仅按 PNG magic 定位，清除不超过 256 字节且以 Init wrapper 开头的设备传输前缀；本次去掉 45 字节后经 PIL 解码，未修改页面。管理器周期任务是在正常启动应用后恢复注册，未强制作业或更改订阅；自然 6 小时周期、stopped / force-stop 期间和重启后的自动调度仍未证明。r1 任务缺席与截图门禁 FAIL、导航 FAIL 均保留，后续限定读回不将它们改写为通过。
+
+<a id="physical-retest-20261201"></a>
+## 2026-12-01 · 1.3.4 历史实机分项验收：PARTIAL_WITH_KNOWN_FAILURE
+
+本节记录 1.3.4 当轮已确认结果；下方 2026-11-30 节及其冻结状态保留为历史证据，不覆盖原 FAIL、SKIP、中断及未知项。各专项独立执行，不合并成一次无中断全套 PASS。原报告路径和 SHA-256 见 [当轮测试记录](TESTS.md#physical-retest-20261201)。
 
 | 范围 | 已确认结果 | 解释与边界 |
 | --- | --- | --- |

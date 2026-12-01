@@ -1,6 +1,16 @@
 # 灯塔浏览器：极米 Z7X / Android 投影仪版
 
-面向电视和投影仪遥控器的横屏 Android 浏览器。当前代码版本为 **1.3.4**，按分项验收、保留已知失败的预发布候选交付，浏览器包名为 `com.lantern.tvbrowser`。日常订阅和 VPN 统一从 FlClash 入口管理；旧版 TV 订阅管理器仅保留为高级兼容工具。发布产物及实际发布状态以 GitHub Releases 为准，检查范围见 [QA 记录](docs/QA.md)。
+面向电视和投影仪遥控器的横屏 Android 浏览器。当前代码版本为 **1.3.5 / versionCode 16**，按分项验收、保留已知失败的预发布候选交付，浏览器包名为 `com.lantern.tvbrowser`。日常订阅和 VPN 统一从 FlClash 入口管理；旧版 TV 订阅管理器仅保留为高级兼容工具。发布产物及实际发布状态以 GitHub Releases 为准，检查范围见 [QA 记录](docs/QA.md)。
+
+## 1.3.5 当前验收：PARTIAL_WITH_KNOWN_FAILURE
+
+2026-12-01 的 1.3.5 修复四窗口全屏页面关闭、旧回调及清理重入时的归属问题。最后宿主回归 15 个检查组 PASS，其中全屏生命周期为 7 个场景 / 21 条断言；模拟器与投影仪全屏归属专项各 12 项 PASS，均返回主浏览器且 `cleanup_errors=[]`。该专项使用合成 div 全屏，未测试视频解码。
+
+投影仪四窗口**逐路播放 37 项 PASS**，但**四路同时播放仍 FAIL**：13 项检查后，一路在完整缓冲 `[0,8]` 时出现 `errorCode=3` 并暂停。MainActivity / RemoteWebView 单页对照及不含项目类、焦点注入的直接 framework WebView 对照均失败；后者出现一路错误 3 暂停、第四路零进度，另两路在最终观察区间也停止推进。系统 AVC 元数据声明最多 4 实例，既不是并发解码保证，也不能据此断言硬件仅支持三路；HTTP Range 不是已证实的根因。
+
+模拟器导航 r2 独立重跑 **22 项 PASS** 并恢复原操作模式，首轮 13 项后 FAIL 的记录保留。实机完整导航本轮在 6 项后因视频零进度 FAIL，原模式已恢复，报告中的两项清理错误保留；后续安装身份和运行 / 清理 r2 读回通过，不能覆盖导航失败。本轮仍有验收阻断，不宣称全面稳定或全量完成。验收记录冻结时，最终上传与本地项目清理未执行，后续状态以外部收据为准。当前 APK 的 SHA-256 为 `8c025669b47171283b81f862d8bca868cb334bfc2cc472d69cd87c7ff7c4c4c8`。分项范围、早期失败和报告哈希见 [1.3.5 QA](docs/QA.md#fix-135-20261201) 与 [测试证据](docs/TESTS.md#fix-135-20261201)。
+
+## 1.3.4 历史验收记录
 
 2026-12-01 本轮实机分项验收以 **PARTIAL_WITH_KNOWN_FAILURE** 收尾。宿主数字检查 **621 项**及独立协议检查 PASS；私有订阅工具自测 **11 项**、遥控导航工具自测 **9 项**、临时 QA 工具模拟器输入 **10 项**与调度快照 **6 项**分别通过。投影仪 `pointer-r2` 为 **8 项 PASS**、`navigation-r2` 为 **15 项 PASS**，均恢复原操作模式，导航重跑的浏览器崩溃记录前后 0 / 0；已安装浏览器及管理器 APK 均匹配 `dist`。公开 HTTPS 示例页完成正文文本及图像审阅，未见证书警告；临时 QA 包和已知测试文件已清除，三项生产应用保留。完整四窗口套件与两轮逐路播放均 FAIL，原因未定，不能推断硬件解码上限或宣称全面稳定。报告及完整校验值见 [本轮 QA](docs/QA.md#physical-retest-20261201) 与 [测试证据](docs/TESTS.md#physical-retest-20261201)。源码包与发布状态另以外部交付收据确认；下方状态块保留上一轮冻结证据。
 
@@ -28,7 +38,7 @@
 
 ## 安装到投影仪
 
-1. 将 `Z7X-Browser-v1.3.4.apk` 复制到 U 盘，插入投影仪的 USB 接口。
+1. 将 `Z7X-Browser-v1.3.5.apk` 复制到 U 盘，插入投影仪的 USB 接口。
 2. 在投影仪中使用现有文件管理器找到该 APK 并打开。若系统要求授权“安装未知应用 / 允许此来源”，只为此次使用的文件管理器授权。
 3. 完成安装，在应用列表中打开“灯塔浏览器”。桌面支持电视应用入口时，也可在电视应用列表中找到它。
 4. 不同 GMUI 固件的菜单、文件管理器和第三方安装策略可能不同。若文件管理器不显示 APK，或固件明确禁止安装，请使用机器当前固件允许的安装方式并查阅极米官方支持；不要把此安装说明当作所有 Z7X 固件均开放侧载的保证。
@@ -37,7 +47,7 @@
 
 ```powershell
 adb connect 192.0.2.1:5555
-adb install -r .\Z7X-Browser-v1.3.4.apk
+adb install -r .\Z7X-Browser-v1.3.5.apk
 ```
 
 不需要为安装进行刷机或修改系统。安装完成后可关闭不再需要的调试服务和安装来源授权。
@@ -117,7 +127,7 @@ adb install -r .\Z7X-Browser-v1.3.4.apk
 浏览器源码位于 `app/src/main/`，可选旧版代理管理器源码位于 `proxy/src/main/`，共享网络代码位于 `shared/src/`，构建脚本位于 `scripts/`。在 Windows PowerShell 中构建浏览器：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Version 1.3.4 -VersionCode 15
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Version 1.3.5 -VersionCode 16
 ```
 
 仅在维护旧版兼容工具时，另行运行 `python .\scripts\build-proxy.py`；日常 FlClash 流程不需要它。

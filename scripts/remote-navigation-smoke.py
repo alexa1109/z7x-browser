@@ -121,6 +121,28 @@ def menu_navigation_key(observed, scope, target_index):
     return 19 if observed.get('footer_focused') else 20
 
 
+def proxy_checkbox_observation(nodes):
+    """Known native proxy dialog state only; never arbitrary UI text."""
+    nodes = native_menu_nodes(nodes)
+    titles = [n.get('text', '') for n in nodes if n.get('resource-id', '').endswith('/alertTitle')]
+    boxes = [n for n in nodes if n.get('class') == 'android.widget.CheckBox']
+    exact = [n for n in boxes if n.get('text') == '高级：启用本浏览器的应用代理']
+    expand = [n for n in nodes if n.get('class') == 'android.widget.Button'
+              and n.get('text') == '高级设置 · 应用代理 / 旧版配置']
+    collapse = [n for n in nodes if n.get('class') == 'android.widget.Button'
+                and n.get('text') in ('收起高级设置', '收起高级设置（应用代理已启用）')]
+    owned = titles == ['FlClash · 订阅与 VPN']
+    valid = (len(exact) == 1 and all(exact[0].get(k) in ('true', 'false')
+                                   for k in ('checked', 'enabled')))
+    ready = owned and len(boxes) == 1 and valid
+    observed = {'owned_dialog': owned, 'ready': ready, 'native_checkbox_count': len(boxes),
+                'exact_checkbox_count': len(exact), 'expand_button_count': len(expand),
+                'collapse_button_count': len(collapse), 'checkbox_attributes_valid': valid}
+    if ready:
+        observed['checkbox'] = {k: exact[0].get(k) == 'true' for k in ('checked', 'enabled')}
+    return observed
+
+
 def safe_scroll_sample(state):
     """Allowlisted fixture identity and numeric/boolean page telemetry only."""
     sample = {}
@@ -499,6 +521,47 @@ def host_self_test():
                             {'reportSequence': 10, 'readyState': 'loading'}):
                 self.assertFalse(fresh_scroll_report(dict(before, **changes), before))
             self.assertFalse(fresh_scroll_report({}, {}))
+
+        def test_proxy_checkbox_accepts_disabled_exact_native_control(self):
+            root = ET.Element('hierarchy')
+            ET.SubElement(root, 'node', {'class': 'android.widget.TextView',
+                'resource-id': 'android:id/alertTitle', 'text': 'FlClash · 订阅与 VPN'})
+            ET.SubElement(root, 'node', {'class': 'android.widget.CheckBox',
+                'text': '高级：启用本浏览器的应用代理', 'checked': 'false', 'enabled': 'false'})
+            ET.SubElement(root, 'node', {'class': 'android.widget.EditText', 'text': 'PRIVATE_SETTING'})
+            observed = proxy_checkbox_observation(list(root.iter('node')))
+            self.assertTrue(observed['ready'])
+            self.assertEqual(observed['checkbox'], {'checked': False, 'enabled': False})
+            self.assertNotIn('PRIVATE_', json.dumps(observed))
+
+        def test_proxy_checkbox_rejects_dom_spoof_and_wrong_title(self):
+            root = ET.Element('hierarchy')
+            title = ET.SubElement(root, 'node', {'class': 'android.widget.TextView',
+                'resource-id': 'android:id/alertTitle', 'text': 'Other dialog'})
+            box = ET.SubElement(root, 'node', {'class': 'android.widget.CheckBox',
+                'text': '高级：启用本浏览器的应用代理', 'checked': 'true', 'enabled': 'true'})
+            self.assertFalse(proxy_checkbox_observation(list(root.iter('node')))['ready'])
+            root.remove(title); root.remove(box)
+            web = ET.SubElement(root, 'node', {'class': 'android.webkit.WebView'})
+            title.set('text', 'FlClash · 订阅与 VPN'); web.extend([title, box])
+            observed = proxy_checkbox_observation(list(root.iter('node')))
+            self.assertFalse(observed['ready'])
+            self.assertEqual(observed['native_checkbox_count'], 0)
+
+        def test_proxy_checkbox_rejects_ambiguity_unknown_label_and_invalid_flags(self):
+            root = ET.Element('hierarchy')
+            ET.SubElement(root, 'node', {'class': 'android.widget.TextView',
+                'resource-id': 'android:id/alertTitle', 'text': 'FlClash · 订阅与 VPN'})
+            box = ET.SubElement(root, 'node', {'class': 'android.widget.CheckBox',
+                'text': 'Unknown checkbox', 'checked': 'false', 'enabled': 'false'})
+            self.assertFalse(proxy_checkbox_observation(list(root.iter('node')))['ready'])
+            box.set('text', '高级：启用本浏览器的应用代理'); box.set('enabled', 'invalid')
+            self.assertFalse(proxy_checkbox_observation(list(root.iter('node')))['ready'])
+            box.set('enabled', 'false')
+            ET.SubElement(root, 'node', dict(box.attrib))
+            observed = proxy_checkbox_observation(list(root.iter('node')))
+            self.assertFalse(observed['ready'])
+            self.assertEqual(observed['exact_checkbox_count'], 2)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(DriverChecks)
     return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
@@ -1012,8 +1075,8 @@ def main():
         before = read_android_network()
         menu_item(11)
         nodes = ui()
-        texts = [n.get('text', '') for n in nodes]
-        if 'FlClash · 订阅与 VPN' not in texts:
+        texts = [n.get('text', '') for n in native_menu_nodes(nodes)]
+        if not proxy_checkbox_observation(nodes)['owned_dialog']:
             raise AssertionError('FlClash subscription and VPN panel title is missing')
         # Capture only the status text, not guidance that also mentions VPN.
         status = next((t for t in texts if t.startswith('系统网络') or t.startswith('本浏览器已连接 VPN')), '')
@@ -1034,18 +1097,28 @@ def main():
         result['android_network_state'] = after
         result['vpn_panel_status'] = status.split('\n', 1)[0]
         passed('FlClash panel VPN status matches the Android network applicable to this browser UID')
-        boxes = [n for n in nodes if n.get('class') == 'android.widget.CheckBox']
-        if not boxes:
-            expand = [n for n in nodes if n.get('class') == 'android.widget.Button' and n.get('text', '').startswith('高级设置')]
-            if len(expand) != 1:
-                raise AssertionError('FlClash advanced application-proxy settings cannot be expanded')
-            tap(expand[0]); time.sleep(.2)
+        # Expand once, then only observe until this exact native control is
+        # ready. A fixed sleep and a single hierarchy are not readiness proof.
+        started = time.monotonic()
+        result['proxy_checkbox_expand_sent'] = False
+        observations = result.setdefault('proxy_checkbox_observations', [])
+        while time.monotonic() - started < 8:
             nodes = ui()
-            boxes = [n for n in nodes if n.get('class') == 'android.widget.CheckBox']
-        if len(boxes) != 1:
+            observed = proxy_checkbox_observation(nodes)
+            observations.append({**observed, 'elapsed_ms': round((time.monotonic() - started) * 1000)})
+            if observed['ready']:
+                break
+            if (observed['owned_dialog'] and observed['expand_button_count'] == 1
+                    and not result['proxy_checkbox_expand_sent']):
+                expand = [n for n in native_menu_nodes(nodes) if n.get('class') == 'android.widget.Button'
+                          and n.get('text') == '高级设置 · 应用代理 / 旧版配置']
+                tap(expand[0])
+                result['proxy_checkbox_expand_sent'] = True
+            time.sleep(.15)
+        else:
             raise AssertionError('Advanced application-proxy checkbox missing or ambiguous')
-        checked = boxes[0].get('checked') == 'true'
-        enabled = boxes[0].get('enabled') == 'true'
+        checked = observed['checkbox']['checked']
+        enabled = observed['checkbox']['enabled']
         if enabled != (supported or checked):
             raise AssertionError('Application-proxy checkbox does not match runtime PROXY_OVERRIDE capability (supported=' + str(supported) + ', checked=' + str(checked) + ', enabled=' + str(enabled) + ')')
         result['webview_proxy_override_supported'] = supported
