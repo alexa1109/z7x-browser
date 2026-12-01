@@ -35,8 +35,9 @@ final class WebPopupController {
         Bitmap poster();
         boolean upload(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params);
         void download(String url, String ua, String disposition, String mime, long length);
-        void showVideo(View view, WebChromeClient.CustomViewCallback callback);
+        void showVideo(RemoteWebView owner, View view, WebChromeClient.CustomViewCallback callback);
         void hideVideo();
+        void hideVideo(RemoteWebView owner);
         void onActive();
         void onEmpty();
     }
@@ -53,8 +54,11 @@ final class WebPopupController {
     }
     boolean active() { return !children.isEmpty(); }
     private RemoteWebView current() { return active() ? children.get(children.size()-1) : null; }
+    boolean isCurrent(RemoteWebView page) { return page != null && !closing && current() == page; }
+    void requestFocus() { RemoteWebView page = current(); if (page != null) page.requestFocus(); }
 
     boolean create(boolean userGesture, Message result) {
+        if (closing) return false;
         if (!userGesture) { host.toast("已阻止网页自动弹窗"); return false; }
         if (!host.networkReady()) { host.toast("网络配置未就绪，已阻止弹窗"); return false; }
         if (children.size() >= 3) { host.toast("父页和弹窗合计最多四个，请先关闭弹窗"); return false; }
@@ -119,7 +123,9 @@ final class WebPopupController {
             }
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 if (children.contains(page) && !handlingRendererFailure) {
-                    handlingRendererFailure = true; closeAll(); handlingRendererFailure = false;
+                    handlingRendererFailure = true;
+                    try { closeAll(); } catch (RuntimeException | LinkageError ignored) { }
+                    finally { handlingRendererFailure = false; }
                     host.toast("弹窗内核退出，已释放全部弹窗");
                 }
                 return true;
@@ -135,8 +141,8 @@ final class WebPopupController {
                 callback.invoke(origin, false, false);
             }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) { return host.upload(callback, params); }
-            @Override public void onShowCustomView(View view, CustomViewCallback callback) { host.showVideo(view, callback); }
-            @Override public void onHideCustomView() { host.hideVideo(); }
+            @Override public void onShowCustomView(View view, CustomViewCallback callback) { host.showVideo(page, view, callback); }
+            @Override public void onHideCustomView() { host.hideVideo(page); }
         });
         page.setDownloadListener((url, ua, disposition, mime, length) -> host.download(url, ua, disposition, mime, length));
         s.setBlockNetworkLoads(!host.networkReady());
@@ -205,17 +211,30 @@ final class WebPopupController {
     void resume() { for (RemoteWebView page : children) page.onResume(); }
     private void close(RemoteWebView page) {
         if (!children.remove(page)) return;
-        host.hideVideo(); page.stopInput(); page.stopLoading();
         FrameLayout frame = frames.remove(page); captions.remove(page);
-        if (frame != null) { frame.removeView(page); area.removeView(frame); }
-        page.setWebChromeClient(null); page.setWebViewClient(null); page.destroy();
+        try {
+            try { host.hideVideo(page); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.stopInput(); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.stopLoading(); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.onPause(); } catch (RuntimeException | LinkageError ignored) { }
+            try { if (frame != null) frame.removeView(page); } catch (RuntimeException | LinkageError ignored) { }
+            try { if (frame != null) area.removeView(frame); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.setWebChromeClient(null); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.setWebViewClient(null); } catch (RuntimeException | LinkageError ignored) { }
+        } finally {
+            try { page.destroy(); } catch (RuntimeException | LinkageError ignored) { }
+        }
         RemoteWebView next = current();
         if (!closing && next != null) { frames.get(next).setVisibility(View.VISIBLE); next.requestFocus(); }
         if (!closing && next == null) host.onEmpty();
     }
     void closeAll() {
+        if (closing) return;
         closing = true;
-        for (RemoteWebView page : new ArrayList<>(children)) close(page);
-        closing = false; host.onEmpty();
+        try { for (RemoteWebView page : new ArrayList<>(children)) {
+            try { close(page); } catch (RuntimeException | LinkageError ignored) { }
+        } }
+        finally { closing = false; }
+        host.onEmpty();
     }
 }

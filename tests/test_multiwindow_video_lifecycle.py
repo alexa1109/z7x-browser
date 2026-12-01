@@ -53,11 +53,14 @@ public final class MultiWindowVideoLifecycleHostTest {
         int destroyCount;
         void stopInput() {}
         void stopLoading() {}
+        void onPause() {}
         void setWebChromeClient(Object value) {}
         void setWebViewClient(Object value) {}
         void destroy() { destroyCount++; }
     }
     final RemoteWebView[] pages = new RemoteWebView[4];
+    final java.util.Set<RemoteWebView> ownedPages = java.util.Collections.newSetFromMap(
+        new java.util.IdentityHashMap<RemoteWebView, Boolean>());
     final int[] paneFocusTicket = new int[4], emptyCount = new int[4];
     final boolean[] paneScrollSaved = new boolean[4];
     final FrameLayout[] contents = { new FrameLayout(), new FrameLayout(), new FrameLayout(), new FrameLayout() };
@@ -78,8 +81,9 @@ public final class MultiWindowVideoLifecycleHostTest {
     /* FINISH */
     /* CLEANUP */
     /* CLOSE */
+    /* DISPOSE */
     RemoteWebView install(int slot) {
-        RemoteWebView page = new RemoteWebView(); pages[slot] = page;
+        RemoteWebView page = new RemoteWebView(); pages[slot] = page; ownedPages.add(page);
         contents[slot].addView(page, new FrameLayout.LayoutParams(-1, -1)); return page;
     }
     static void closeOwnerBeforeDestroy() {
@@ -178,6 +182,7 @@ def main():
         '/* FINISH */': 'private static void finishVideoCallback(WebChromeClient.CustomViewCallback callback)',
         '/* CLEANUP */': 'private void hideVideo()',
         '/* CLOSE */': 'private void close(int slot)',
+        '/* DISPOSE */': 'private void disposePage(int slot, RemoteWebView page)',
     }
     java = HARNESS
     for marker, signature in replacements.items():

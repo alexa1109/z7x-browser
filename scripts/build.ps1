@@ -1,7 +1,7 @@
 param(
     [switch]$Bootstrap,
-    [string]$Version = '1.3.5',
-    [int]$VersionCode = 16
+    [string]$Version = '1.3.6',
+    [int]$VersionCode = 17
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot

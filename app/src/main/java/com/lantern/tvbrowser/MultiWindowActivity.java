@@ -40,6 +40,9 @@ public final class MultiWindowActivity extends Activity {
     }
 
     private final RemoteWebView[] pages = new RemoteWebView[4];
+    private final boolean[] creatingPages = new boolean[4];
+    private final java.util.Set<RemoteWebView> ownedPages = java.util.Collections.newSetFromMap(
+            new java.util.IdentityHashMap<RemoteWebView, Boolean>());
     private final LinearLayout[] panels = new LinearLayout[4];
     private final FrameLayout[] contents = new FrameLayout[4];
     private final TextView[] captions = new TextView[4];
@@ -108,7 +111,18 @@ public final class MultiWindowActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private RemoteWebView create(final int slot) {
-        final RemoteWebView page = new RemoteWebView(this);
+        if (destroyed || handlingRendererFailure || creatingPages[slot] || pages[slot] != null) throw new IllegalStateException();
+        creatingPages[slot] = true;
+        try {
+            final RemoteWebView page = new RemoteWebView(this);
+            ownedPages.add(page);
+            try { configure(slot, page); return page; }
+            catch (RuntimeException | LinkageError error) { disposePage(slot, page); throw error; }
+        } finally { creatingPages[slot] = false; }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configure(final int slot, final RemoteWebView page) {
         WebSettings s = page.getSettings();
         s.setBlockNetworkLoads(true); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
         s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
@@ -150,16 +164,7 @@ public final class MultiWindowActivity extends Activity {
                     toast("证书校验失败：" + SslDiagnostics.message(error, current, prefs.getBoolean("proxy_enabled", false)).replace('\n', ' '));
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                if (pages[slot] == page && !handlingRendererFailure) {
-                    handlingRendererFailure = true;
-                    hideVideo();
-                    // WebViews can share a renderer. Dispose the whole group so
-                    // no surviving view retains the failed renderer process.
-                    for (int i = 0; i < 4; i++) close(i);
-                    select(slot); handlingRendererFailure = false;
-                    toast("网页内核退出，四窗口已释放，可重新打开网页");
-                }
-                return true;
+                return handleRendererGone(slot, page, view);
             }
         });
         page.setWebChromeClient(new WebChromeClient() {
@@ -174,16 +179,23 @@ public final class MultiWindowActivity extends Activity {
             @Override public void onReceivedTitle(WebView view, String title) { if (pages[slot] == page) caption(slot); }
             @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, android.os.Message result) {
                 // Preserve the opener; each user popup occupies an available live pane.
-                if (!gesture || destroyed) return false;
-                int free = -1; for (int i = 0; i < 4; i++) if (pages[i] == null) { free = i; break; }
+                if (!gesture || destroyed || handlingRendererFailure || view != page || pages[slot] != page) return false;
+                int free = -1; for (int i = 0; i < 4; i++) if (pages[i] == null && !creatingPages[i]) { free = i; break; }
                 if (free < 0) { toast("已打开四个窗口，请先关闭一个"); return false; }
                 final int target = free;
+                RemoteWebView child = null;
                 try {
-                    RemoteWebView child = create(target); pages[target] = child;
+                    child = create(target);
+                    if (destroyed || handlingRendererFailure || pages[target] != null) { disposePage(target, child); return false; }
+                    pages[target] = child;
                     contents[target].removeAllViews(); contents[target].addView(child, new FrameLayout.LayoutParams(-1, -1));
                     ((WebView.WebViewTransport) result.obj).setWebView(child); result.sendToTarget();
+                    if (destroyed || handlingRendererFailure || pages[target] != child) { disposePage(target, child); return false; }
                     select(target); enter(); return true;
-                } catch (RuntimeException | LinkageError error) { close(target); toast("无法创建网页窗口"); return false; }
+                } catch (RuntimeException | LinkageError error) {
+                    if (pages[target] == child) close(target); else disposePage(target, child);
+                    if (!destroyed) toast("无法创建网页窗口"); return false;
+                }
             }
             @Override public void onCloseWindow(WebView window) {
                 if (pages[slot] == page) { close(slot); if (slot == selected) select(slot); }
@@ -199,18 +211,24 @@ public final class MultiWindowActivity extends Activity {
             @Override public void onHideCustomView() { if (videoOwner == page) hideVideo(); }
         });
         s.setBlockNetworkLoads(false); // Main's process-wide proxy was applied before the launch grant.
-        return page;
     }
 
     private void open(int slot, String url) {
+        if (destroyed || handlingRendererFailure || creatingPages[slot]) return;
         paneScrollSaved[slot] = false; ++paneFocusTicket[slot];
+        RemoteWebView page = pages[slot];
         try {
-            if (pages[slot] == null) {
-                RemoteWebView page = create(slot); pages[slot] = page;
+            if (page == null) {
+                page = create(slot);
+                if (destroyed || handlingRendererFailure || pages[slot] != null) { disposePage(slot, page); return; }
+                pages[slot] = page;
                 contents[slot].removeAllViews(); contents[slot].addView(page, new FrameLayout.LayoutParams(-1, -1));
             }
-            pages[slot].loadUrl(url); caption(slot);
-        } catch (RuntimeException | LinkageError error) { close(slot); toast("系统 WebView 无法创建窗口，请减少已打开网页"); }
+            page.loadUrl(url); if (!destroyed && pages[slot] == page) caption(slot);
+        } catch (RuntimeException | LinkageError error) {
+            if (pages[slot] == page) close(slot); else disposePage(slot, page);
+            if (!destroyed) toast("系统 WebView 无法创建窗口，请减少已打开网页");
+        }
     }
 
     private void caption(int slot) {
@@ -248,6 +266,7 @@ public final class MultiWindowActivity extends Activity {
     }
 
     private void enter() {
+        if (destroyed || handlingRendererFailure) return;
         if (pages[selected] == null) { address(); return; }
         selecting = false; panels[selected].setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         hint.setText("窗口 " + (selected + 1) + " 操作中 · 返回键选窗 · 菜单 / 长按确认：工具");
@@ -287,7 +306,9 @@ public final class MultiWindowActivity extends Activity {
         show(dialog); input.requestFocus();
     }
     void openFromPhone(String raw) {
+        if (destroyed || handlingRendererFailure) return;
         hideVideo();
+        if (destroyed || handlingRendererFailure) return;
         open(selected, UrlUtils.normalizeInput(raw, prefs.getString("search_engine", "baidu"))); enter();
     }
 
@@ -345,12 +366,43 @@ public final class MultiWindowActivity extends Activity {
     private void close(int slot) {
         paneScrollSaved[slot] = false; ++paneFocusTicket[slot];
         RemoteWebView page = pages[slot]; pages[slot] = null;
-        if (page != null) {
-            if (videoOwner == page) hideVideo();
-            page.stopInput(); page.stopLoading(); contents[slot].removeView(page);
-            page.setWebChromeClient(null); page.setWebViewClient(null); page.destroy();
-        }
+        disposePage(slot, page);
         if (!destroyed && pages[slot] == null) { empty(slot); caption(slot); }
+    }
+    private void disposePage(int slot, RemoteWebView page) {
+        // Drop ownership before callbacks; an old callback must not dispose a
+        // replacement, nor destroy the same WebView a second time.
+        if (page == null || !ownedPages.remove(page)) return;
+        try {
+            try { if (videoOwner == page) hideVideo(); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.stopInput(); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.stopLoading(); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.onPause(); } catch (RuntimeException | LinkageError ignored) { }
+            try { contents[slot].removeView(page); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.setWebChromeClient(null); } catch (RuntimeException | LinkageError ignored) { }
+            try { page.setWebViewClient(null); } catch (RuntimeException | LinkageError ignored) { }
+        } finally {
+            try { page.destroy(); } catch (RuntimeException | LinkageError ignored) { }
+        }
+    }
+    private boolean handleRendererGone(int slot, RemoteWebView page, WebView view) {
+        if (destroyed || handlingRendererFailure || view != page || pages[slot] != page) return true;
+        handlingRendererFailure = true;
+        final RemoteWebView[] failed = pages.clone();
+        for (int i = 0; i < 4; i++) {
+            pages[i] = null; paneScrollSaved[i] = false; ++paneFocusTicket[i];
+        }
+        try {
+            try { hideVideo(); } catch (RuntimeException | LinkageError ignored) { }
+            // Retain the existing whole-group recovery policy, but release only
+            // the captured old instances after every current owner is invalidated.
+            for (int i = 0; i < 4; i++) disposePage(i, failed[i]);
+        } finally { handlingRendererFailure = false; }
+        if (!destroyed) {
+            for (int i = 0; i < 4; i++) if (pages[i] == null) { empty(i); caption(i); }
+            select(slot); toast("网页内核退出，四窗口已释放，可重新打开网页");
+        }
+        return true;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (consumeCenterUp && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER && event.getAction() == KeyEvent.ACTION_UP) {
@@ -388,7 +440,11 @@ public final class MultiWindowActivity extends Activity {
         super.onResume(); PhoneRemoteBridge.active(this); for (RemoteWebView page : pages) if (page != null) page.onResume();
     }
     @Override protected void onDestroy() {
-        destroyed = true; hideVideo(); for (int i = 0; i < 4; i++) close(i); super.onDestroy();
+        destroyed = true;
+        try {
+            try { hideVideo(); } catch (RuntimeException | LinkageError ignored) { }
+            for (int i = 0; i < 4; i++) close(i);
+        } finally { super.onDestroy(); }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private TextView text(String value, int size) {

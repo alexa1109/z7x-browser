@@ -159,7 +159,9 @@ def methods(source):
 
 def main():
     snapshots = {SOURCE: SOURCE.read_bytes()}
-    actual = methods(snapshots[SOURCE].decode('utf8'))
+    # Java source may be checked out with CRLF on Windows. Normalize only the
+    # in-memory fixture; retain the original bytes for hash/unchanged checks.
+    actual = methods(snapshots[SOURCE].decode('utf8').replace('\r\n', '\n'))
     # Preserve the known premature-focus failure as an explicit negative control.
     new_helper = '    private void scrollAfterTools(final RemoteWebView page, final int direction) {\n        final int generation = page.pageGeneration();\n        // Let the native menu dismiss and Chromium restore focus before paging.\n        page.postDelayed(() -> {\n            if (current() == page && page.pageGeneration() == generation\n                    && page.isAttachedToWindow() && page.isShown()\n                    && page.hasWindowFocus()) {\n                page.requestFocus();\n                if (page.isFocused()) page.scrollPage(direction);\n            }\n        }, 120L);\n    }\n'
     old_helper = '    private void scrollAfterTools(final RemoteWebView page, final int direction) {\n        final int generation = page.pageGeneration();\n        page.requestFocus();\n        // Let the native menu dismiss and Chromium restore focus before paging.\n        page.postDelayed(() -> {\n            if (current() == page && page.pageGeneration() == generation\n                    && page.isAttachedToWindow() && page.isShown()\n                    && page.hasWindowFocus() && page.isFocused())\n                page.scrollPage(direction);\n        }, 120L);\n    }\n'

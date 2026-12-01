@@ -8,6 +8,7 @@ Emulators and physical devices use native dialogs and restore the original
 navigation mode; neither reads private application files nor requests root.
 """
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -35,6 +36,10 @@ MENU_ACTIONS = (
 MODE_LABELS = ('TV 焦点（兼容）：部分网页控件需改用光标',
                '光标模式（推荐）：短按微调，长按加速，边缘滚动', '翻页模式：方向键滚动页面')
 MENU_TITLES = {'groups': '浏览工具', 'actions': '浏览工具 · 全部工具', 'mode': '网页操作模式'}
+PLAY_STATES = frozenset(('not_requested', 'pending', 'fulfilled', 'rejected', 'unavailable', 'threw'))
+PLAY_ERRORS = frozenset(('', 'AbortError', 'NotAllowedError', 'NotSupportedError', 'InvalidStateError',
+                         'SecurityError', 'NetworkError', 'TypeError', 'OtherError'))
+FRAME_SOURCES = frozenset(('webkit_decoded_frames', 'quality_non_dropped_frames', 'unavailable'))
 
 
 def menu_choices(scope):
@@ -166,6 +171,64 @@ def safe_scroll_sample(state):
     return sample
 
 
+def safe_media_diagnostic(value):
+    """Bounded fixture telemetry only; never media URLs or exception messages."""
+    if not isinstance(value, dict):
+        return {}
+    sample = {}
+    limits = {'readyState': 4, 'networkState': 3, 'errorCode': 4, 'playClicks': 1_000_000,
+              'fullscreenRequests': 1_000_000, 'decodedFrames': 1_000_000_000,
+              'droppedFrames': 1_000_000_000, 'totalVideoFrames': 1_000_000_000}
+    for key, maximum in limits.items():
+        item = value.get(key)
+        if type(item) is int and 0 <= item <= maximum:
+            sample[key] = item
+        elif item is None and key in ('decodedFrames', 'droppedFrames', 'totalVideoFrames'):
+            sample[key] = None
+    for key in ('fullscreenRequested', 'ended', 'seeking', 'sourceIsFixture'):
+        if type(value.get(key)) is bool:
+            sample[key] = value[key]
+    for key, allowed in (('playPromiseState', PLAY_STATES), ('playErrorName', PLAY_ERRORS),
+                         ('frameCounterSource', FRAME_SOURCES)):
+        item = value.get(key)
+        if isinstance(item, str):
+            if item in allowed:
+                sample[key] = item
+            elif key == 'playErrorName':
+                sample[key] = 'OtherError'
+    for key in ('buffered', 'seekable'):
+        ranges = value.get(key, [])
+        sample[key] = [list(pair) for pair in ranges[:8]
+                       if isinstance(pair, list) and len(pair) == 2
+                       and all(type(n) in (int, float) and math.isfinite(n)
+                               and 0 <= n <= 1_000_000_000 for n in pair)
+                       and pair[0] <= pair[1]] if isinstance(ranges, list) else []
+    return sample
+
+
+def safe_media_sample(state):
+    sample = safe_scroll_sample(state)
+    if state.get('readyState') in ('loading', 'interactive', 'complete'):
+        sample['document_ready_state'] = state['readyState']
+    sample['mediaDiagnostic'] = safe_media_diagnostic(state.get('mediaDiagnostic'))
+    return sample
+
+
+def video_progress_matches(state, baseline, minimum_time, advance=0):
+    """A fresh real click must advance both media time and decoded frames."""
+    current, before = safe_media_sample(state), safe_media_sample(baseline)
+    media, previous = current['mediaDiagnostic'], before['mediaDiagnostic']
+    frames, previous_frames = media.get('decodedFrames'), previous.get('decodedFrames')
+    return (fresh_scroll_report(state, baseline) and current.get('fixture') == '/video'
+            and media.get('playClicks') == 1 and media.get('errorCode') == 0
+            and media.get('playPromiseState') in ('fulfilled', 'unavailable')
+            and media.get('frameCounterSource') in FRAME_SOURCES - {'unavailable'}
+            and media.get('frameCounterSource') == previous.get('frameCounterSource')
+            and type(frames) is int and type(previous_frames) is int and frames > previous_frames
+            and current.get('paused') is False
+            and current.get('time', 0) > max(minimum_time, before.get('time', 0) + advance))
+
+
 def fresh_scroll_report(state, before):
     current, baseline = safe_scroll_sample(state), safe_scroll_sample(before)
     sequence, previous = current.get('reportSequence'), baseline.get('reportSequence')
@@ -181,7 +244,24 @@ button,.card{display:inline-block;margin:25px;padding:22px;min-width:200px;borde
 video{display:block;width:100%;height:900px;background:#222}#panel{height:100vh;overflow:auto}h1,p{padding:20px}
 </style></head><body><div id=content></div><script>
 var test=location.pathname, navigationMatch=/(?:^|&)navigation=([^&]*)/.exec(location.search.slice(1)),
- navigationId=navigationMatch?decodeURIComponent(navigationMatch[1]):null, reportSequence=0, clicks=[], hover=null, movie=null, panel=null;
+ navigationId=navigationMatch?decodeURIComponent(navigationMatch[1]):null, reportSequence=0, clicks=[], hover=null, movie=null, panel=null,
+ playClicks=0,playPromiseState='not_requested',playErrorName='',fullscreenRequests=0;
+function finiteNumber(value){return typeof value==='number'&&isFinite(value)?value:null;}
+function safeErrorName(error){var name=error&&error.name;return ['AbortError','NotAllowedError','NotSupportedError','InvalidStateError','SecurityError','NetworkError','TypeError'].indexOf(name)>=0?name:'OtherError';}
+function mediaRanges(value){var result=[];try{for(var i=0;i<Math.min(value.length,8);i++)result.push([finiteNumber(value.start(i)),finiteNumber(value.end(i))]);}catch(e){}return result;}
+function mediaDiagnostic(){
+ var quality=null,frames=null,dropped=null,source='unavailable';
+ try{if(movie&&movie.getVideoPlaybackQuality)quality=movie.getVideoPlaybackQuality();}catch(e){}
+ if(movie&&typeof movie.webkitDecodedFrameCount==='number'){frames=finiteNumber(movie.webkitDecodedFrameCount);source='webkit_decoded_frames';}
+ else if(quality&&finiteNumber(quality.totalVideoFrames)!==null&&finiteNumber(quality.droppedVideoFrames)!==null){frames=Math.max(0,quality.totalVideoFrames-quality.droppedVideoFrames);source='quality_non_dropped_frames';}
+ if(quality)dropped=finiteNumber(quality.droppedVideoFrames);else if(movie)dropped=finiteNumber(movie.webkitDroppedFrameCount);
+ return {readyState:movie?movie.readyState:0,networkState:movie?movie.networkState:0,errorCode:movie&&movie.error?movie.error.code:0,
+  buffered:movie?mediaRanges(movie.buffered):[],seekable:movie?mediaRanges(movie.seekable):[],
+  decodedFrames:frames,droppedFrames:dropped,totalVideoFrames:quality?finiteNumber(quality.totalVideoFrames):null,frameCounterSource:source,
+  playClicks:playClicks,playPromiseState:playPromiseState,playErrorName:playErrorName,
+  fullscreenRequests:fullscreenRequests,fullscreenRequested:fullscreenRequests>0,ended:movie?movie.ended:false,seeking:movie?movie.seeking:false,
+  sourceIsFixture:!!(movie&&movie.currentSrc===location.protocol+'//'+location.host+'/navigation-test.mp4')};
+}
 if(test==='/cards'){
  content.innerHTML='<div id=a class=card><span>A custom card</span></div><div id=b class=card tabindex=-1 role=menuitem>B menu item</div><div style="height:1600px"></div>';
  document.getElementById('b').addEventListener('click',function(){clicks.push('b');});
@@ -198,8 +278,8 @@ if(test==='/cards'){
 }else{
  content.innerHTML='<button id=play>Play test video</button><button id=full>Fullscreen video</button><video id=movie controls loop playsinline webkit-playsinline preload=auto src=/navigation-test.mp4></video><div style="height:2400px;background:linear-gradient(#123,#579)"><h1>Content below video</h1></div>';
  movie=document.getElementById('movie');
- document.getElementById('play').onclick=function(){movie.play();};
- document.getElementById('full').onclick=function(){var f=movie.requestFullscreen||movie.webkitRequestFullscreen;if(f)f.call(movie);};
+ document.getElementById('play').onclick=function(){var attempt=++playClicks;playPromiseState='pending';playErrorName='';try{var promise=movie.play();if(promise&&typeof promise.then==='function')promise.then(function(){if(attempt===playClicks)playPromiseState='fulfilled';},function(error){if(attempt===playClicks){playPromiseState='rejected';playErrorName=safeErrorName(error);}});else playPromiseState='unavailable';}catch(error){playPromiseState='threw';playErrorName=safeErrorName(error);}};
+ document.getElementById('full').onclick=function(){var f=movie.requestFullscreen||movie.webkitRequestFullscreen;if(f){fullscreenRequests++;f.call(movie);}};
  movie.addEventListener('wheel',function(e){e.preventDefault();},{passive:false});
 }
 document.addEventListener('mousemove',function(e){hover={x:e.clientX,y:e.clientY};});
@@ -209,7 +289,7 @@ function report(){var f=document.querySelector('[data-lantern-tv-focus="on"]'),r
  y:Math.round(scrollY),panel:panel?Math.round(panel.scrollTop):0,
  time:movie?movie.currentTime:0,paused:movie?movie.paused:true,fullscreen:!!(document.fullscreenElement||document.webkitFullscreenElement),
  focus:f?f.id:null,clicks:clicks,hover:hover,viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},
- documentHeight:Math.max(document.documentElement.scrollHeight,document.body.scrollHeight),rects:rects};
+  documentHeight:Math.max(document.documentElement.scrollHeight,document.body.scrollHeight),rects:rects,mediaDiagnostic:mediaDiagnostic()};
  var x=new XMLHttpRequest();x.open('POST','/metrics');x.send(JSON.stringify(r));}
 setInterval(report,160);report();</script></body></html>'''
 
@@ -396,6 +476,42 @@ def read_ui_hierarchy(adb, result, sleep=time.sleep):
     raise RuntimeError('UIAutomator hierarchy unavailable after 3 read attempts; last failure: ' + str(last))
 
 
+def argument_parser():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--serial', default='emulator-5554')
+    parser.add_argument('--physical-device', action='store_true')
+    parser.add_argument('--host-self-test', action='store_true', help='Run offline pure driver checks and exit without ADB or files')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--only-pointer', action='store_true', help='Run cursor precision, edge clicks and video/nested scrolling only')
+    scope.add_argument('--skip-pointer', action='store_true', help='Run remaining navigation and VPN checks after a separate pointer regression')
+    scope.add_argument('--only-video', action='store_true', help='Run one real remote-cursor single-video sentinel with time and decoded-frame progression')
+    parser.add_argument('--keep-process', action='store_true', help='With --only-video only: require and preserve the already-running browser process')
+    parser.add_argument('--output-prefix', default='')
+    return parser
+
+
+def parse_arguments(argv=None):
+    parser = argument_parser()
+    args = parser.parse_args(argv)
+    if args.keep_process and not args.only_video:
+        parser.error('--keep-process requires --only-video')
+    return args
+
+
+def browser_pid(output):
+    """Read only the exact main-package numeric PID from Android ps output."""
+    pids = []
+    for line in output.decode('utf-8', 'replace').splitlines():
+        columns = line.split()
+        if (len(columns) >= 3 and columns[-1] == 'com.lantern.tvbrowser'
+                and re.fullmatch(r'[0-9]{1,10}', columns[1])
+                and 0 < int(columns[1]) < 2 ** 31):
+            pids.append(int(columns[1]))
+    if len(pids) > 1:
+        raise AssertionError('Multiple main-browser process PIDs are ambiguous')
+    return pids[0] if pids else None
+
+
 def host_self_test():
     """Pure host checks: no ADB, fixture server, media generation or writes."""
     import unittest
@@ -522,6 +638,83 @@ def host_self_test():
                 self.assertFalse(fresh_scroll_report(dict(before, **changes), before))
             self.assertFalse(fresh_scroll_report({}, {}))
 
+        def test_media_diagnostics_serialize_only_bounded_allowlisted_values(self):
+            state = {'test': '/video', 'navigationId': '7', 'reportSequence': 3,
+                     'readyState': 'complete', 'time': .5, 'paused': False, 'url': 'PRIVATE_URL',
+                     'mediaDiagnostic': {'readyState': 4, 'networkState': 2, 'errorCode': 0,
+                         'playPromiseState': 'fulfilled', 'playErrorName': 'PRIVATE_EXCEPTION',
+                         'decodedFrames': 7, 'droppedFrames': 0, 'totalVideoFrames': 7,
+                         'frameCounterSource': 'webkit_decoded_frames', 'playClicks': 1,
+                         'fullscreenRequests': 0, 'fullscreenRequested': False,
+                         'buffered': [[0, 8], [8, 3], [0, float('nan')], ['PRIVATE_RANGE', 2]],
+                         'seekable': [[0, 8]], 'sourceIsFixture': True, 'message': 'PRIVATE_ERROR'}}
+            sample = safe_media_sample(state)
+            self.assertEqual(sample['document_ready_state'], 'complete')
+            self.assertEqual(state['readyState'], 'complete')
+            self.assertEqual(sample['mediaDiagnostic']['readyState'], 4)
+            self.assertEqual(sample['mediaDiagnostic']['buffered'], [[0, 8]])
+            self.assertEqual(sample['mediaDiagnostic']['playErrorName'], 'OtherError')
+            self.assertNotIn('PRIVATE_', json.dumps(sample, allow_nan=False))
+            for name in PLAY_ERRORS:
+                self.assertEqual(safe_media_diagnostic({'playErrorName': name})['playErrorName'], name)
+            for name in PLAY_STATES:
+                self.assertEqual(safe_media_diagnostic({'playPromiseState': name})['playPromiseState'], name)
+            invalid = safe_media_diagnostic({'readyState': True, 'networkState': 4, 'errorCode': -1,
+                'playPromiseState': 'PRIVATE_STATE', 'frameCounterSource': 'PRIVATE_SOURCE',
+                'decodedFrames': float('inf'), 'playClicks': True, 'buffered': [[0, 1]] * 20})
+            self.assertEqual(invalid, {'droppedFrames': None, 'totalVideoFrames': None,
+                                       'buffered': [[0, 1]] * 8, 'seekable': []})
+            self.assertEqual(safe_media_diagnostic('PRIVATE_MEDIA'), {})
+
+        def test_video_progress_requires_real_single_click_time_frames_and_fresh_identity(self):
+            baseline = {'test': '/video', 'navigationId': '7', 'reportSequence': 3,
+                        'readyState': 'complete', 'time': 0, 'paused': True,
+                        'mediaDiagnostic': {'decodedFrames': 1, 'frameCounterSource': 'webkit_decoded_frames',
+                                            'playClicks': 0, 'playPromiseState': 'not_requested', 'errorCode': 0}}
+            state = dict(baseline, reportSequence=4, time=.5, paused=False,
+                         mediaDiagnostic=dict(baseline['mediaDiagnostic'], decodedFrames=6,
+                                              playClicks=1, playPromiseState='fulfilled'))
+            self.assertTrue(video_progress_matches(state, baseline, .35))
+            continued = dict(state, reportSequence=5, time=.9,
+                             mediaDiagnostic=dict(state['mediaDiagnostic'], decodedFrames=11))
+            self.assertTrue(video_progress_matches(continued, state, .35, advance=.35))
+            for changes in ({'decodedFrames': 1}, {'decodedFrames': None}, {'playClicks': 0},
+                            {'playClicks': 2}, {'errorCode': 3}, {'playPromiseState': 'pending'},
+                            {'playPromiseState': 'rejected'}, {'playPromiseState': 'threw'},
+                            {'playPromiseState': 'PRIVATE_STATE'}, {'frameCounterSource': 'unavailable'}):
+                failed = dict(state, mediaDiagnostic=dict(state['mediaDiagnostic'], **changes))
+                self.assertFalse(video_progress_matches(failed, baseline, .35), changes)
+            for changes in ({'time': 0}, {'time': .35}, {'paused': True}, {'navigationId': '8'},
+                            {'reportSequence': 3}, {'readyState': 'loading'}):
+                self.assertFalse(video_progress_matches(dict(state, **changes), baseline, .35), changes)
+            self.assertFalse(video_progress_matches(dict(continued, time=.6), state, .35, advance=.35))
+            self.assertFalse(video_progress_matches(dict(continued,
+                mediaDiagnostic=dict(continued['mediaDiagnostic'], decodedFrames=6)), state, .35, advance=.35))
+
+        def test_single_video_scope_and_keep_process_options_are_explicit(self):
+            from contextlib import redirect_stderr
+            args = parse_arguments(['--only-video', '--keep-process'])
+            self.assertTrue(args.only_video and args.keep_process)
+            self.assertFalse(args.only_pointer or args.skip_pointer)
+            self.assertFalse(parse_arguments([]).keep_process)
+            for options in (['--only-video', '--only-pointer'], ['--only-video', '--skip-pointer'],
+                            ['--only-pointer', '--skip-pointer'], ['--keep-process'],
+                            ['--keep-process', '--only-pointer'], ['--keep-process', '--skip-pointer']):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    parse_arguments(options)
+                self.assertEqual(error.exception.code, 2)
+
+        def test_browser_pid_is_exact_numeric_identity_only(self):
+            output = (b'USER PID PPID VSZ RSS WCHAN ADDR S NAME\n'
+                      b'u0_a1 123 1 0 0 0 0 S com.lantern.tvbrowser\n'
+                      b'u0_a1 124 1 0 0 0 0 S com.lantern.tvbrowser:renderer\n'
+                      b'PRIVATE_USER 125 1 0 0 0 0 S PRIVATE_PACKAGE\n')
+            self.assertEqual(browser_pid(output), 123)
+            self.assertIsNone(browser_pid(b'u0_a1 PRIVATE_PID 1 com.lantern.tvbrowser'))
+            self.assertIsNone(browser_pid(b''))
+            with self.assertRaises(AssertionError):
+                browser_pid(output + b'u0_a1 126 1 0 0 0 0 S com.lantern.tvbrowser\n')
+
         def test_proxy_checkbox_accepts_disabled_exact_native_control(self):
             root = ET.Element('hierarchy')
             ET.SubElement(root, 'node', {'class': 'android.widget.TextView',
@@ -568,15 +761,7 @@ def host_self_test():
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--serial', default='emulator-5554')
-    parser.add_argument('--physical-device', action='store_true')
-    parser.add_argument('--host-self-test', action='store_true', help='Run offline pure driver checks and exit without ADB or files')
-    pointer_scope = parser.add_mutually_exclusive_group()
-    pointer_scope.add_argument('--only-pointer', action='store_true', help='Run cursor precision, edge clicks and video/nested scrolling only')
-    pointer_scope.add_argument('--skip-pointer', action='store_true', help='Run remaining navigation and VPN checks after a separate pointer regression')
-    parser.add_argument('--output-prefix', default='')
-    args = parser.parse_args()
+    args = parse_arguments()
     if args.host_self_test:
         raise SystemExit(host_self_test())
     physical_device = not args.serial.startswith('emulator-')
@@ -608,6 +793,9 @@ def main():
     def key(code, count=1):
         adb('shell', 'input', 'keyevent', *([str(code)] * count))
 
+    def read_browser_pid():
+        return browser_pid(adb('shell', 'ps', '-A'))
+
     def wait(predicate, reason, timeout=9):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
@@ -623,23 +811,39 @@ def main():
                     and s.get('readyState') == 'complete'
                     and s.get('reportSequence', 0) > before.get('reportSequence', 0), reason)
 
-    def start_video_fixture(label):
-        samples = {'label': label, 'states': []}
+    def start_video_fixture(label, driver='tv', minimum_time=.2):
+        if driver not in ('tv', 'cursor'):
+            raise AssertionError('Unknown video fixture input driver')
+        samples = {'label': label, 'driver': driver, 'states': [], 'result': 'PENDING',
+                   'center_injection_attempts': 0, 'minimum_media_time': minimum_time,
+                   'required_additional_media_progress': .35, 'decoded_frame_progress_required': True}
         result.setdefault('video_start_diagnostics', []).append(samples)
         try:
             state = open_page('/video')
+            samples['states'].append({'stage': 'opened_before_keys', 'metrics': safe_media_sample(state)})
+            bounds = viewport_bounds() if driver == 'cursor' else None
+            key(20)
+            state = wait_next_report(latest.copy(), label + ': no fresh report after D-pad Down')
+            samples['states'].append({'stage': 'after_dpad_down', 'metrics': safe_media_sample(state)})
+            if driver == 'cursor':
+                move_to(native_target('play', bounds))
+            before_center = latest.copy()
+            samples['states'].append({'stage': 'before_center', 'metrics': safe_media_sample(before_center)})
+            samples['center_injection_attempts'] += 1
+            key(23)
+            state = wait_next_report(latest.copy(), label + ': no fresh report after Center')
+            samples['states'].append({'stage': 'after_center', 'metrics': safe_media_sample(state)})
+            state = wait(lambda s: video_progress_matches(s, before_center, minimum_time), label)
+            samples['states'].append({'stage': 'initial_playback', 'metrics': safe_media_sample(state)})
+            state = wait(lambda s: video_progress_matches(s, state, minimum_time, advance=.35),
+                         label + ': media time and decoded frames did not keep advancing')
+            samples['states'].append({'stage': 'progress_confirmed', 'metrics': safe_media_sample(state)})
+            samples['result'] = 'PASS'
+            return state
         except Exception:
-            samples['states'].append({'stage': 'open_failed_before_keys', 'metrics': latest.copy()})
+            samples['result'] = 'FAIL'
+            samples['states'].append({'stage': 'failure', 'metrics': safe_media_sample(latest.copy())})
             raise
-        samples['states'].append({'stage': 'opened_before_keys', 'metrics': state})
-        key(20)
-        state = wait_next_report(latest.copy(), label + ': no fresh report after D-pad Down')
-        samples['states'].append({'stage': 'after_dpad_down', 'metrics': state})
-        key(23)
-        state = wait_next_report(latest.copy(), label + ': no fresh report after Center')
-        samples['states'].append({'stage': 'after_center', 'metrics': state})
-        return wait(lambda s: s.get('navigationId') == state['navigationId']
-                    and s.get('time', 0) > .2 and not s.get('paused', True), label)
 
     def page_action_navigation_check():
         open_page('/plain')
@@ -1004,11 +1208,8 @@ def main():
         passed('remote cursor and confirm click 16 CSS pixel buttons near all four viewport edges')
         shot('android9-pointer-edge-buttons.png')
 
-        open_page('/video')
+        start_video_fixture('pointer test video did not play', driver='cursor', minimum_time=.35)
         bounds = viewport_bounds()
-        # Start playback with the remote cursor, not a hard-coded touch position.
-        key(20); move_to(native_target('play', bounds)); key(23)
-        wait(lambda s: s.get('time', 0) > .35 and not s.get('paused', True), 'pointer test video did not play')
         before = latest.get('y', 0)
         result['video_bottom_edge_positions'] = reach_edge(20, bounds)
         for _ in range(12):
@@ -1141,6 +1342,7 @@ def main():
                             and value.get('test') == current_path
                             and isinstance(value.get('reportSequence'), int)
                             and value['reportSequence'] > latest.get('reportSequence', 0)):
+                        value['mediaDiagnostic'] = safe_media_diagnostic(value.get('mediaDiagnostic'))
                         latest = value
                         if value.get('readyState') == 'complete' and current_navigation_record is not None:
                             y = value.get('y', 0)
@@ -1201,17 +1403,31 @@ def main():
 
     reverse_added = False
     result = {'result': 'FAIL', 'serial': args.serial, 'checks': checks, 'projector_test': physical_device,
-              'only_pointer': args.only_pointer, 'skipped_pointer_checks': args.skip_pointer}
+              'only_pointer': args.only_pointer, 'skipped_pointer_checks': args.skip_pointer,
+              'only_video': args.only_video, 'same_process_requested': args.keep_process,
+              'pid_before': None, 'pid_after': None,
+              'scope': 'single_video_sentinel' if args.only_video else 'navigation_regression',
+              'media_fixture': {'bytes': media_path.stat().st_size,
+                                'sha256': hashlib.sha256(media_path.read_bytes()).hexdigest()}}
     primary_error = None
     try:
-        adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
+        result['pid_before'] = read_browser_pid()
+        if args.keep_process:
+            if result['pid_before'] is None:
+                raise AssertionError('--keep-process requires an already-running main browser process')
+        else:
+            adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
         crash_before = adb('shell', 'dumpsys', 'dropbox', '--print', 'data_app_crash').count(b'Package: com.lantern.tvbrowser')
         adb('reverse', 'tcp:' + port, 'tcp:' + port)
         reverse_added = True
         open_page('/cards')
         original_mode = read_mode()
         result['original_mode'] = ['tv', 'cursor', 'scroll'][original_mode]
-        if not args.only_pointer:
+        if args.only_video:
+            mode(1)
+            start_video_fixture('single-video sentinel did not play', driver='cursor', minimum_time=.35)
+            passed('single-video sentinel receives one real remote click and advances media time and decoded frames')
+        if not args.only_pointer and not args.only_video:
             mode(0)
             passed('webpage tools and mode dialogs accept D-pad input with real window focus')
             key(20); wait(lambda s: s.get('focus') == 'a', 'custom card A not focused')
@@ -1256,10 +1472,10 @@ def main():
             key(4); time.sleep(.25)
             passed('address editor opens over a webpage and Back returns without navigation')
 
-        if not args.skip_pointer:
+        if not args.skip_pointer and not args.only_video:
             pointer_checks()
 
-        if not args.only_pointer:
+        if not args.only_pointer and not args.only_video:
             mode(2); open_page('/plain'); key(20, 4)
             wait(lambda s: s.get('y', 0) >= 250, 'scroll mode short taps do not scroll')
             passed('scroll mode responds to short directional taps')
@@ -1303,6 +1519,9 @@ def main():
         result['browser_crash_records_after'] = crash_after
         if crash_after > crash_before:
             raise AssertionError('New browser crash during navigation checks')
+        result['pid_after'] = read_browser_pid()
+        if args.keep_process and result['pid_after'] != result['pid_before']:
+            raise AssertionError('Main browser PID changed during the requested same-process sentinel')
         passed('no additional browser crash record during navigation checks')
         result['result'] = 'PASS'
     except Exception as error:
@@ -1327,7 +1546,8 @@ def main():
                 for attempt in range(3):
                     result['mode_restore_attempts'] = attempt + 1
                     try:
-                        adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
+                        if not args.keep_process:
+                            adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
                         open_page('/cards'); mode(original_mode)
                         result['original_mode_restored'] = True
                         break
@@ -1337,7 +1557,8 @@ def main():
                         if attempt == 2:
                             raise
                         time.sleep(.5)
-                adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
+                if not args.keep_process:
+                    adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
                 adb('shell', 'am', 'start', '-W', '-n', 'com.lantern.tvbrowser/.MainActivity')
                 wait_browser_window()
         except Exception as error:
@@ -1352,6 +1573,15 @@ def main():
                 action()
             except Exception as error:
                 cleanup_errors.append(label + ': ' + str(error))
+        try:
+            result['pid_after'] = read_browser_pid()
+            if args.keep_process:
+                result['same_process_verified'] = (result['pid_before'] is not None
+                                                    and result['pid_before'] == result['pid_after'])
+                if not result['same_process_verified']:
+                    cleanup_errors.append('main browser PID changed or disappeared during same-process sentinel cleanup')
+        except Exception as error:
+            cleanup_errors.append('read final browser PID: ' + str(error))
         if cleanup_errors:
             result['cleanup_errors'] = cleanup_errors
             result['result'] = 'FAIL'

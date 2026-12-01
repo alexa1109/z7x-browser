@@ -161,6 +161,7 @@ public final class MainActivity extends Activity {
     private LinearLayout navigationButtons;
 
     private boolean switchingTab;
+    private boolean multiWindowStashed, multiWindowTransition;
 
     private volatile boolean downloadCancelled;
 
@@ -213,6 +214,8 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> uploadCallback;
 
     private View customVideo;
+    private RemoteWebView videoOwner;
+    private boolean hidingVideo;
 
     private WebPopupController popups;
 
@@ -436,9 +439,11 @@ public final class MainActivity extends Activity {
 
 
 
-    @SuppressWarnings("deprecation") private void createWebView() {
+    @SuppressWarnings("deprecation") private RemoteWebView createWebView() {
 
-        web = new RemoteWebView(this);
+        final RemoteWebView page = new RemoteWebView(this);
+        web = page;
+        try {
 
         web.setBackgroundColor(Color.WHITE);
 
@@ -599,15 +604,26 @@ public final class MainActivity extends Activity {
 
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
 
+                if (destroyed || view != page || web != page) return true;
+
+                // Invalidate the failed owner before provider callbacks can reenter.
+                web = null;
                 proxyReady = false;
+                try {
+                    try { closeVideo(); }
+                    finally { if (popups != null) popups.closeAll(); }
+                } catch (RuntimeException | LinkageError ignored) {
+                    // A failed provider must not skip disposal of the captured owner.
+                } finally {
+                    try { disposeTabPage(page); } catch (RuntimeException | LinkageError ignored) { }
+                }
 
-                if (popups != null) popups.closeAll();
+                if (!destroyed && web == null) {
+                    message("网页内核已退出", "请退出并重新打开浏览器。若反复发生，请更新投影仪固件或系统 WebView。收藏与设置仍保留。");
+                    showHome();
+                }
 
-                if (web != null) { pageArea.removeView(web); web.destroy(); web = null; }
-
-                message("网页内核已退出", "请退出并重新打开浏览器。若反复发生，请更新投影仪固件或系统 WebView。收藏与设置仍保留。");
-
-                showHome(); return true;
+                return true;
 
             }
 
@@ -663,17 +679,23 @@ public final class MainActivity extends Activity {
 
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
 
-                showCustomVideo(view, callback);
+                showCustomVideo(page, view, callback);
 
             }
 
-            @Override public void onHideCustomView() { closeVideo(); }
+            @Override public void onHideCustomView() { if (videoOwner == page) closeVideo(); }
 
         });
 
         web.setDownloadListener(this::beginDownload);
 
         pageArea.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        } catch (RuntimeException | LinkageError error) {
+            if (web == page) web = null;
+            try { disposeTabPage(page); } catch (RuntimeException | LinkageError ignored) { }
+            throw error;
+        }
+        return page;
 
     }
 
@@ -733,13 +755,27 @@ public final class MainActivity extends Activity {
 
 
 
-    private void showCustomVideo(View view, WebChromeClient.CustomViewCallback callback) {
+    private boolean isVideoOwnerLive(RemoteWebView owner) {
+        if (destroyed || owner == null) return false;
+        if (popups != null && popups.active()) return popups.isCurrent(owner);
+        return owner == web && !homeVisible;
+    }
 
-        if (customVideo != null) { callback.onCustomViewHidden(); return; }
+    private static void finishVideoCallback(WebChromeClient.CustomViewCallback callback) {
+        if (callback == null) return;
+        try { callback.onCustomViewHidden(); }
+        catch (RuntimeException | LinkageError ignored) { }
+    }
 
-        customVideo = view; videoCallback = callback;
+    private void showCustomVideo(RemoteWebView owner, View view, WebChromeClient.CustomViewCallback callback) {
 
-        if (web != null) web.stopInput();
+        if (!isVideoOwnerLive(owner) || hidingVideo || customVideo != null || view == null) {
+            finishVideoCallback(callback); return;
+        }
+
+        customVideo = view; videoOwner = owner; videoCallback = callback;
+
+        owner.stopInput();
 
         column.setVisibility(View.GONE); root.addView(view, new FrameLayout.LayoutParams(-1, -1));
 
@@ -775,9 +811,11 @@ public final class MainActivity extends Activity {
 
             public void download(String url, String ua, String disposition, String mime, long length) { beginDownload(url, ua, disposition, mime, length); }
 
-            public void showVideo(View view, WebChromeClient.CustomViewCallback callback) { showCustomVideo(view, callback); }
+            public void showVideo(RemoteWebView owner, View view, WebChromeClient.CustomViewCallback callback) { showCustomVideo(owner, view, callback); }
 
             public void hideVideo() { closeVideo(); }
+
+            public void hideVideo(RemoteWebView owner) { if (videoOwner == owner) closeVideo(); }
 
             public void onActive() { setPageChrome(); }
 
@@ -1438,9 +1476,7 @@ public final class MainActivity extends Activity {
 
                         case 24:
 
-                            if (!proxyReady || proxyBusy) { toast("请先完成代理与网络配置"); break; }
-
-                            MultiWindowActivity.launch(this, !homeVisible && !castMode && web != null ? web.getUrl() : UrlUtils.DEFAULT_HOME);
+                            launchMultiWindow();
 
                             break;
 
@@ -2495,13 +2531,24 @@ public final class MainActivity extends Activity {
 
     private void closeVideo() {
 
-        if (customVideo == null) return;
+        if (hidingVideo || customVideo == null) return;
 
-        root.removeView(customVideo); customVideo = null; column.setVisibility(View.VISIBLE);
+        final View view = customVideo;
+        final WebChromeClient.CustomViewCallback callback = videoCallback;
+        customVideo = null; videoOwner = null; videoCallback = null;
+        hidingVideo = true;
+        try {
+            root.removeView(view); column.setVisibility(View.VISIBLE);
+        } finally {
+            try { finishVideoCallback(callback); }
+            finally { hidingVideo = false; }
+        }
 
-        if (videoCallback != null) { videoCallback.onCustomViewHidden(); videoCallback = null; }
-
-        if (web != null && !homeVisible) web.requestFocus(); immersive();
+        if (!destroyed) {
+            if (popups != null && popups.active()) popups.requestFocus();
+            else if (web != null && !homeVisible) web.requestFocus();
+            immersive();
+        }
 
     }
 
@@ -2599,7 +2646,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
 
-        super.onResume(); PhoneRemoteBridge.active(this); if (web != null) web.onResume();
+        super.onResume();
+        restoreMultiWindowTab();
+        PhoneRemoteBridge.active(this); if (web != null) web.onResume();
 
         if (popups != null) popups.resume();
 
@@ -2613,7 +2662,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
 
-        destroyed = true; ++proxyGeneration; io.shutdownNow();
+        destroyed = true; multiWindowStashed = false; ++proxyGeneration; io.shutdownNow();
 
         if (phoneRemoteServer != null) { phoneRemoteServer.close(); phoneRemoteServer = null; }
 
@@ -2660,48 +2709,113 @@ public final class MainActivity extends Activity {
 
         explicitNavigationResetPage = null;
 
-        saveTab(); closeVideo();
+        saveTab();
+        final RemoteWebView page = web;
+        final BrowserTabs.Tab tab = page != null && !castMode && tabs != null ? tabs.current() : null;
+        // Provider callbacks must no longer see this page as the current owner.
+        web = null;
         cancelTabScrollRestore();
 
-        if (popups != null) popups.closeAll();
-
-        if (web != null) {
-
-            if (!castMode) { Bundle state = new Bundle(); web.saveState(state); tabs.current().state = state; }
-
-            web.stopInput(); web.stopLoading(); web.onPause(); pageArea.removeView(web); web.destroy(); web = null;
-
+        try {
+            try {
+                closeVideo();
+                if (popups != null) popups.closeAll();
+                if (page != null && tab != null) { Bundle state = new Bundle(); page.saveState(state); tab.state = state; }
+            } finally { disposeTabPage(page); }
+        } finally {
+            final ValueCallback<Uri[]> callback = uploadCallback; uploadCallback = null;
+            if (callback != null) callback.onReceiveValue(null);
         }
 
-        if (uploadCallback != null) { uploadCallback.onReceiveValue(null); uploadCallback = null; }
+    }
 
+    private void disposeTabPage(RemoteWebView page) {
+        if (page == null) return;
+        // Preserve failure reporting to the caller, while attempting every
+        // cleanup operation even when a dead renderer rejects an earlier one.
+        try { page.stopInput(); } finally {
+            try { page.stopLoading(); } finally {
+                try { page.onPause(); } finally {
+                    try { pageArea.removeView(page); } finally {
+                        try { page.setWebChromeClient(null); } finally {
+                            try { page.setWebViewClient(null); } finally { page.destroy(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void launchMultiWindow() {
+        if (destroyed || multiWindowTransition || multiWindowStashed) return;
+        if (!proxyReady || proxyBusy) { toast("请先完成代理与网络配置"); return; }
+        Throwable failure = null;
+        multiWindowTransition = true;
+        try {
+            final String url = !homeVisible && !castMode && web != null ? web.getUrl() : UrlUtils.DEFAULT_HOME;
+            stashTab();
+            if (destroyed) return;
+            if (web != null) throw new IllegalStateException("单窗口仍在使用中");
+            multiWindowStashed = true;
+            MultiWindowActivity.launch(this, url);
+        } catch (RuntimeException | LinkageError error) {
+            multiWindowStashed = !destroyed && web == null;
+            failure = error;
+        } finally { multiWindowTransition = false; }
+        if (failure != null && !destroyed) {
+            restoreMultiWindowTab();
+            toast("四窗口未能启动，请重试");
+        }
+    }
+
+    private void restoreMultiWindowTab() {
+        if (destroyed || multiWindowTransition || !multiWindowStashed) return;
+        multiWindowStashed = false;
+        if (web != null || tabs == null) return;
+        multiWindowTransition = true;
+        try { showTab(); }
+        catch (RuntimeException | LinkageError error) {
+            if (!destroyed && web == null) showNoWebView(error);
+        } finally { switchingTab = false; multiWindowTransition = false; }
     }
 
     private void showTab() {
 
+        if (destroyed || tabs == null || web != null) return;
         BrowserTabs.Tab tab = tabs.current(); switchingTab = true; currentTitle = tab.title; castMode = false;
+        RemoteWebView page = null;
+        try {
 
-        createWebView(); web.getSettings().setBlockNetworkLoads(!proxyReady);
+            page = createWebView(); page.getSettings().setBlockNetworkLoads(!proxyReady);
 
-        if (!tab.home && !tab.url.isEmpty() && tab.state != null && proxyReady) {
-            tabScrollRestorePage = web; tabScrollRestoreTab = tab;
-            tabScrollRestoreX = tab.x; tabScrollRestoreY = tab.y;
-            tabScrollRestoreGeneration = -1; ++tabScrollRestoreTicket;
-        }
+            if (!tab.home && !tab.url.isEmpty() && tab.state != null && proxyReady) {
+                tabScrollRestorePage = page; tabScrollRestoreTab = tab;
+                tabScrollRestoreX = tab.x; tabScrollRestoreY = tab.y;
+                tabScrollRestoreGeneration = -1; ++tabScrollRestoreTicket;
+            }
 
-        boolean restored = tab.state != null && web.restoreState(tab.state) != null;
+            boolean restored = tab.state != null && page.restoreState(tab.state) != null;
+            if (destroyed || web != page) return;
 
-        if (tab.home || tab.url.isEmpty()) showHome();
+            if (tab.home || tab.url.isEmpty()) showHome();
 
-        else if (restored && proxyReady) {
+            else if (restored && proxyReady) {
 
-            homeVisible = false; if (home != null) home.setVisibility(View.GONE);
+                homeVisible = false; if (home != null) home.setVisibility(View.GONE);
 
-            web.setVisibility(View.VISIBLE); web.requestFocus(); address.setText(tab.url); setPageChrome();
+                page.setVisibility(View.VISIBLE); page.requestFocus(); address.setText(tab.url); setPageChrome();
 
-        } else open(tab.url);
+            } else open(tab.url);
 
-        switchingTab = false; tabs.save(); refreshTabButton(); updateStatus();
+        } catch (RuntimeException | LinkageError error) {
+            if (page != null && !destroyed) {
+                if (web == page) web = null;
+                if (tabScrollRestorePage == page) cancelTabScrollRestore();
+                try { disposeTabPage(page); } catch (RuntimeException | LinkageError ignored) { }
+            }
+            throw error;
+        } finally { switchingTab = false; }
+        tabs.save(); refreshTabButton(); updateStatus();
 
     }
 

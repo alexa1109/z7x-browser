@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.lantern.codecprobe" android:versionCode="2" android:versionName="1.1-qa">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="Owned Codec Lifecycle QA" android:allowBackup="false"
+        android:hardwareAccelerated="true" android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <activity android:name=".ProbeActivity" android:exported="true"
+            android:hardwareAccelerated="true" android:screenOrientation="landscape">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="http" android:host="127.0.0.1" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

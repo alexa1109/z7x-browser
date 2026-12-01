@@ -1,5 +1,33 @@
 # 自动化测试
 
+<a id="fix-136-20261201"></a>
+## 2026-12-01 · 1.3.6 / code 17 进度证据：IN_PROGRESS_WITH_KNOWN_FAILURE
+
+本轮生产生命周期与资源清理修改的 5 个宿主回归组、9 项基础回归均 PASS，原签名生产构建与本地 APK 身份核对完成；候选已安装到实机并 pull 回核对哈希，完整生产实机终态待确认。下列分别列出生产宿主、构建 / 安装身份和独立 QA 对照的冻结原始文件哈希；宿主通过和 QA 对照不等于 1.3.6 实机验收通过。原报告仅保留在私有备份，不随公开源码或 Release 发布；公开表仅提供受控路径 / 文件名、范围和原始字节 SHA-256。以下 1.3.5 及更早记录原文保留。
+
+| 私有报告 | 已确认结果与限制 | SHA-256 |
+| --- | --- | --- |
+| `host-production-final.json` | 最后 5 个生产宿主回归组全部 PASS；不代替实机结果 | `035bfdac5fcce5ecd905166b274df3bfbbae30f3e4c2f722cff280358a5896f9` |
+| `host-baseline-r2.json` | 9 项基础回归 PASS；独立范围，不与其他组重复累计 | `b882db71b0f0aad26cb65b6957686d9f0683f910438dd2adf3610c5dbf557d54` |
+| `final-production-identity.json` | 原签名构建 1.3.6 / code 17；本地 APK 身份已核对；安装结果另见下列收据 | `60b0097c802ef395f2912c02146cace2fe6712d98905a265840cb859178fd977` |
+| `build/private/repair/install-final-cold-r1.json` | 生产候选及两款独立 QA APK 实机安装成功，pull 回哈希均与本地产物一致 | `f1e9f721408183d5ea044d8eca93609b1c3592155b9ea86f91c1faab85a977df` |
+| `physical-short-r2-report.json` | 原始总态 ERROR；1 / 2 / 3 路 PASS，四路流 2 错误 3 且零推进；暂停、单路恢复及释放元素 PASS，fresh 点击前驱动错误 | `4e892e1bdc6bd1aacda40b89cf5c4e923179c4ec192400d68a821a90368f04a3` |
+| `physical-long-r3-report.json` | driver PASS / media FAIL；120 秒无循环素材初始单路零帧、未就绪，不作为独立四路复现 | `5110c6fdfa44508d92ff309f002c5027170b84091f34e978d9c8fda001777933` |
+| `build/private/codec-probe/physical-long-cold-r4report.json` | 新启动后完整 10 阶段 driver PASS / media FAIL；先 1 / 2 / 3 路 PASS，四路仅流 2 错误 3、暂停停在 167 帧，其余三路推进；seek / wrap 0，健康 view 0 / 新 view 的两个 fresh PASS，清理错误 0 | `88ebdb1f480eb32f60953741c36c0f7cc0c2e4a535594f2481bce7108f815d9f` |
+| `native-vendor-r1-result.json` | 单路 / 三路 PASS，四路 FAIL，release-all 失败且 fresh 跳过；首路输入 PTS 触及短素材循环边界，GL 因素未隔离 | `cc6f342367549f6161f216025150d12ca673bd6d243e4880c17f709ae3d6fd81` |
+| `native-google-r1-result.json` | 显式旧 Google 名称 create 时 illegal_argument、零帧；无运行时 codec 清单，不能推出所有软件 AVC 解码器不存在 | `a67d9b6bcebc57fbf9593eab62ecaee1179211e75c9b25d6e12fce21860fb599` |
+| `build/private/native-codec-probe/native-vendor-long-cold-r2-result.json` | 同次启动、framework fresh 成功后；单路 / 三路 PASS，四路旧 id 1 render illegal_state、stopFailed，其余三路真实输出 / GL 消费推进；全部 released，fresh id 4 PASS；无循环、未 EOF、seek 0 | `08b1c75c2d48418cea9e3f66d6ebce03d06fe2a963f998dce002c2273f0c6062` |
+
+生产宿主最后一轮分别通过 Main / Popup 13 场景 / 96 断言和 5 个负对照、Multi 失败生命周期 12 场景 / 66 断言和 9 个负对照、原全屏生命周期 7 场景 / 21 断言、四窗口交接 10 场景 / 61 断言和 5 个负对照，以及弹窗翻页 67 断言和 10 个负对照。9 项基础回归另记；各范围不重复累加。最终本地 `Z7X-Browser-v1.3.6.apk` 为 144366 bytes，SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`；原签名证书 SHA-256 `906d1c954d7d193a083486ec8126e01b4cd8e9d9a43bcaa678b846fa5cb2e463`。已通过安装后 pull 回哈希确认实机候选身份，不声明完整生产实机通过或已上传。
+
+短 framework 对照的四路失败与后续驱动错误分别保留；长对照的驱动完成不表示媒体通过，初始单路前置条件失败使其不能隔离并发因素。旧 native 对照同时包含 codec、EGL 与 SurfaceTexture 消费链路，不能从一次失败认定固定并发上限。
+
+新 framework cold-r4 在设备新启动、预检 uptime 约 53 秒后进行，120 秒长素材无循环；先 1 / 2 / 3 路播放通过，再记录四路失效。恢复单路 / 同 WebView fresh 测的是健康 view 0，重建单 WebView fresh 测的是新 view，均 PASS；不证明故障 view 2 已恢复。增强 native 随后在同次启动及 framework fresh 成功后运行，并非独立冷启动：四路只有旧 id 1 的 codec render 路径报 illegal_state / stopFailed，另三路输入、真实输出、GL 消费与心跳均推进。全部 released=true 和 fresh id 4 PASS 不覆盖停止异常。未到 EOF、seek 0；该次 video/avc 解码查询仅暴露 1 个 vendor decoder，未暴露 Google 名称，不外推其他格式或所有软件 codec。
+
+新证据将复现范围收窄到设备原生媒体 / codec 路径；WebView、浏览器布局及短素材循环并非必要条件。不能据此断言固定硬件三路、唯一芯片故障或系统无错误，也不反向修改旧报告的前置条件及失败。
+
+增强版 native 驱动的 32 项宿主自测 PASS、`real_io=0`；Python AST、diff 检查及 Java / APK 隔离构建通过。新版支持 `--media`、`--no-loop`，记录 EOF / seek、GL 心跳 / 独立错误及运行时 codec 清单；缺少所选显式 decoder 时单列 UNSUPPORTED，不计播放 PASS。该行为尚不能反向改写旧 Google 名称报告。冻结 QA APK 为 24967 bytes，SHA-256 `a2cb019da23ed98c8fd7537f5e4708d3eabbca50a1126e8ef0ad233dfc5bef91`；驱动 SHA-256 `fed769a82087ce86d83d70fe40582ad5d563681829c6d85629c093f4ab6d7d08`。这是临时工具身份，不是生产 APK 或实机通过证明。
+
 <a id="fix-135-20261201"></a>
 ## 2026-12-01 · 1.3.5 / code 16 证据：PARTIAL_WITH_KNOWN_FAILURE
 

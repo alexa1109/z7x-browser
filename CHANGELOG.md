@@ -1,5 +1,18 @@
 # 版本记录
 
+## 1.3.6 — 2026-12-01 · IN_PROGRESS_WITH_KNOWN_FAILURE
+
+- 本轮候选为 1.3.6 / versionCode 17。补充主页面与弹窗全屏归属、旧回调隔离、异常路径资源清理，以及进入四窗口前释放单窗口、返回后恢复标签页的处理。5 个生产宿主回归组和 9 项基础回归均 PASS；原签名生产 APK 已构建、实机安装并 pull 回核对哈希，完整生产实机验收仍待确认。
+- 独立 framework WebView 短素材 `physical-short-r2` 的 1 / 2 / 3 路阶段 PASS，四路阶段一路错误 3、暂停且零推进；暂停全部、恢复单路及释放元素通过，随后在 fresh 点击前发生驱动 ERROR。原始总态为 ERROR，已记录的四路媒体 FAIL 不因后续驱动错误而作废，也不能将各阶段合为整套 PASS。
+- 长素材无循环 `physical-long-r3` 为 `driver_result=PASS`、`media_result=FAIL`，初始单路就零帧、未就绪；前置单路媒体条件未满足，不作为独立四路重现或已排除循环边界的证据。
+- 旧 native vendor-r1 的单路、三路阶段 PASS，四路 FAIL、释放未完成，fresh 跳过；首路输入 PTS 已到 8 秒循环边界，旧探针不能隔离循环与 GL 消费因素。旧 Google 名称 create 失败仅说明该次显式创建失败，不证明所有软件 AVC 解码器均不存在。
+- native 工具新增自定义长素材、无循环、EOF / seek 与独立 GL 诊断及受限 codec 清单；32 项离线自测及隔离 QA APK 构建通过，均不是实机媒体通过结论。
+- 新启动后 framework 长素材无循环 `physical-long-cold-r4` 完整 10 阶段为 driver PASS / media FAIL；1 / 2 / 3 路 PASS，四路仅流 2 错误 3、暂停且停在 167 帧，其余三路推进，seek / wrap 为 0。健康 view 0 的恢复单路 / 同 view fresh 和重建单 view fresh 均 PASS，清理错误为 0；不证明故障 view 2 已恢复。
+- 随后同一次启动、framework fresh 成功后运行增强 native `native-vendor-long-cold-r2`：单路 / 三路 PASS，四路 FAIL；旧 id 1 在 render 报 `illegal_state` 且 `stopFailed=true`，其他三路真实输出 / GL 消费仍推进。全部实例最终 released，fresh id 4 PASS；保留停止异常，不用 released 标记覆盖它。无循环、未到 EOF、seek 为 0；该次 video/avc 解码查询仅暴露 1 个 vendor decoder，未暴露 Google 名称，不外推其他格式或所有软件 codec。
+- 复现范围收窄到设备原生媒体 / codec 路径，WebView、浏览器布局与短素材循环非必要条件；native 对照非独立冷启动，不推断固定硬件三路、唯一芯片故障或系统无错误。完整生产实机回归与交付收据待确认，所有旧失败和未知项保留。
+
+本轮范围与报告 SHA-256 见 [1.3.6 QA](docs/QA.md#fix-136-20261201) 和 [测试证据](docs/TESTS.md#fix-136-20261201)。以下历史记录完整保留。
+
 ## 1.3.5 — 2026-12-01 · PARTIAL_WITH_KNOWN_FAILURE
 
 - 浏览器版本更新为 1.3.5 / versionCode 16。修复四窗口全屏归属生命周期：关闭全屏所属页面时先释放全屏；忽略旧页面隐藏回调；清理前先撤销旧会话状态，防止回调重入影响新会话。

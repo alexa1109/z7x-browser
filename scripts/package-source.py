@@ -18,7 +18,7 @@ PUBLIC_DOC_DIRS = ('docs/screenshots',)
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--version', default='1.3.5')
+    parser.add_argument('--version', default='1.3.6')
     args = parser.parse_args()
     files = [ROOT / name for name in TOP if (ROOT / name).is_file()]
     if (ROOT / 'app/build.gradle').is_file(): files.append(ROOT / 'app/build.gradle')

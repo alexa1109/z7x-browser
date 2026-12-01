@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lantern.nativecodecprobe" android:versionCode="1" android:versionName="1.0-qa">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <application android:label="Disposable native codec QA" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar">
+    <activity android:name=".NativeProbeActivity" android:exported="true" android:excludeFromRecents="true"/>
+  </application>
+</manifest>

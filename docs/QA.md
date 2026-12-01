@@ -1,5 +1,30 @@
 # 验证记录与 Z7X 验收清单
 
+<a id="fix-136-20261201"></a>
+## 2026-12-01 · 1.3.6 / code 17：IN_PROGRESS_WITH_KNOWN_FAILURE
+
+本节为本轮开发候选的进度快照。生产代码补充全屏归属、旧回调隔离、异常路径资源释放，以及单窗口与四窗口之间的标签页交接。5 个生产宿主回归组与 9 项基础回归均 PASS，原签名构建及本地产物身份核对完成；生产候选已安装到实机并 pull 回核对哈希，完整生产实机验收待确认。独立 QA 对照不等于 1.3.6 生产候选实机已通过。以下 1.3.5 及更早冻结记录完整保留，其中“当前”均指各自时点。报告原文保持私有，仅公开范围、终态与 [路径 / SHA-256](TESTS.md#fix-136-20261201)。
+
+| 范围 | 已确认结果 | 边界 |
+| --- | --- | --- |
+| 1.3.6 / code 17 生产宿主回归 | 5 个生产回归组和 9 项基础回归均 PASS | 分别记录各组场景 / 断言 / 负对照，不重复合计，不代替实机渲染 |
+| 1.3.6 / code 17 生产构建与安装 | 原签名构建 PASS；144366 bytes；实机安装后 pull 回字节哈希一致 | APK SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`；确认安装身份，不代替完整生产实机验收 |
+| framework WebView 短素材 r2 | 1 / 2 / 3 路阶段 PASS；四路阶段 FAIL | 流 2 错误 3、暂停且时间 / 解码帧停止；其余三路在该阶段推进 |
+| 短素材 r2 后续恢复 | pause-all、single-after-pause、release-elements 阶段 PASS；随后驱动 ERROR | fresh 点击前 ADB 操作失败，原始总态 ERROR；不覆盖已观测的四路 FAIL，也不记整套 PASS |
+| framework WebView 长素材 r3 | `driver_result=PASS`、`media_result=FAIL` | 120 秒无循环素材的初始单路已零帧、未就绪；未建立洁净单路前提，不作为独立四路重现 |
+| 新启动后 framework 长素材 cold-r4 | 完整 10 阶段；driver PASS / media FAIL；1 / 2 / 3 路 PASS，四路 FAIL | 120 秒素材、无循环、seek / wrap 为 0；四路仅流 2 错误 3、暂停并停在 167 帧，其余三路推进 |
+| framework cold-r4 后续恢复与清理 | 暂停、恢复单路、释放元素、同 WebView fresh、销毁 view、重建单 WebView fresh 均 PASS；清理错误 0 | 新启动后进行，启动预检 uptime 约 53 秒；恢复单路 / 同 view fresh 使用健康 view 0，重建 fresh 使用新 view，不证明故障 view 2 恢复 |
+| 旧 native vendor-r1 | 单路 / 三路阶段 PASS，四路 FAIL；release-all 失败、fresh 跳过 | 首路 input PTS 为 8,000,000 微秒，触及短素材循环边界；旧报告缺少独立 GL 心跳，不能归为固定三路硬件上限 |
+| 旧 native Google 名称 r1 | 所有阶段 create 时 `illegal_argument`、零输出 | 该次显式名称创建失败；当时没有运行时 codec 清单，不证明所有软件 AVC decoder 都不存在 |
+| 新 native QA 工具 | 32 项离线自测 PASS；隔离 APK 构建、签名、对齐及 DEX 隔离 PASS | 新增长素材 / no-loop、EOF / seek、独立 GL 诊断及受限 codec 清单；工具构建不是设备结果 |
+| 增强 native 长素材 vendor-long-cold-r2 | 单路 / 三路 PASS，四路 FAIL；其余三路真实输出与 GL 消费继续推进 | 旧 id 1 在 render 报 illegal_state，并记录 stopFailed；无循环、未到 EOF、seek 为 0 |
+| 增强 native 释放与 fresh | 全部实例最终 released=true，fresh id 4 PASS；驱动清理错误 0 | 不覆盖 id 1 的 stopFailed；同一次启动、framework fresh 成功后运行，并非独立冷启动 |
+| 增强 native 运行时清单 | 当前 video/avc 解码查询暴露 1 个 vendor decoder；未暴露 Google 名称 | 仅限该次查询，不外推其他格式或所有软件 codec；不改写旧 Google 创建失败 |
+
+生产宿主范围分别为 Main / Popup 生命周期 13 场景 / 96 断言、5 个负对照；Multi 失败生命周期 12 场景 / 66 断言、9 个负对照；原四窗口全屏生命周期 7 场景 / 21 断言；单窗口 / 四窗口交接 10 场景 / 61 断言、5 个负对照；弹窗翻页 67 断言、10 个负对照。这些检查组及基础回归范围分别保留，不累加为 Android 功能通过数量。
+
+四路媒体失败仍是已知阻断。新长素材 framework 与 native 对照已将复现范围收窄到设备原生媒体 / codec 路径，表明 WebView、浏览器布局及短素材循环不是必要条件；native 对照不是独立冷启动，不能由此认定固定三路硬件上限、唯一芯片故障或系统无错误。长素材测试、重启恢复与新探针仍按各自前置条件独立记录，HTTP Range 和跨进程媒体状态污染也未被确认为唯一根因。最终上传、远端校验、本地清理与关机状态另以完成后的外部收据确认。
+
 <a id="fix-135-20261201"></a>
 ## 2026-12-01 · 1.3.5 / code 16：PARTIAL_WITH_KNOWN_FAILURE
 

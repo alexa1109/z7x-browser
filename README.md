@@ -1,6 +1,18 @@
 # 灯塔浏览器：极米 Z7X / Android 投影仪版
 
-面向电视和投影仪遥控器的横屏 Android 浏览器。当前代码版本为 **1.3.5 / versionCode 16**，按分项验收、保留已知失败的预发布候选交付，浏览器包名为 `com.lantern.tvbrowser`。日常订阅和 VPN 统一从 FlClash 入口管理；旧版 TV 订阅管理器仅保留为高级兼容工具。发布产物及实际发布状态以 GitHub Releases 为准，检查范围见 [QA 记录](docs/QA.md)。
+面向电视和投影仪遥控器的横屏 Android 浏览器。当前开发候选为 **1.3.6 / versionCode 17**，状态 **IN_PROGRESS_WITH_KNOWN_FAILURE**，浏览器包名为 `com.lantern.tvbrowser`。日常订阅和 VPN 统一从 FlClash 入口管理；旧版 TV 订阅管理器仅保留为高级兼容工具。发布产物及实际发布状态以 GitHub Releases 为准，检查范围见 [QA 记录](docs/QA.md)。
+
+## 1.3.6 本轮进度：IN_PROGRESS_WITH_KNOWN_FAILURE
+
+2026-12-01 本轮补充主页面、弹窗与四窗口之间的全屏归属、旧回调隔离和资源释放处理，进入四窗口前释放单窗口、返回时恢复当前标签页。5 个生产宿主回归组与 9 项基础回归均 PASS，原签名 1.3.6 / code 17 已构建、安装到实机并 pull 回核对哈希；候选 APK 为 144366 bytes，SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`。安装身份已确认，完整生产实机验收与上传收据仍待确认，不宣称全量通过。
+
+独立 framework WebView 短素材 `physical-short-r2` 的单路、双路、三路阶段通过，四路阶段一路错误 3 且停止推进；之后暂停、恢复单路及释放元素通过，但 fresh 点击前驱动发生 ERROR，不能记整套 PASS。长素材 `physical-long-r3` 驱动完成、媒体失败，初始单路已零帧且未就绪，不能作为排除循环边界后的独立四路失败证据。
+
+旧 native vendor-r1 的单路与三路通过、四路失败且释放未完成；首路输入恰到短素材循环边界，旧探针缺少独立 GL 心跳，原因仍未隔离。旧 Google 名称测试只记录 create 失败，尚不足以证明设备完全没有软件 AVC 解码器。
+
+新启动后的 framework 长素材无循环 `physical-long-cold-r4` 完整完成 10 阶段，driver PASS / media FAIL：先 1 / 2 / 3 路 PASS，四路时流 2 错误 3、暂停并停在 167 帧，其余三路继续推进；seek / wrap 为 0。健康 view 0 的恢复单路 / 同 view fresh 与重建单 WebView fresh 均 PASS，清理错误为 0；这不证明故障 view 2 已恢复。随后在同一次启动、framework fresh 成功后运行增强 native 长素材无循环对照：单路 / 三路 PASS，四路时旧 id 1 在 render 报 `illegal_state` 并保留 `stopFailed`，其余三路真实输出和 GL 消费继续推进；全部实例最终 `released=true`，fresh id 4 PASS。未到 EOF，seek 为 0；该次 `video/avc` 解码查询仅暴露 1 个 vendor decoder，未暴露 Google 名称，不外推其他格式或所有软件 codec。
+
+现有复现已将范围收窄到设备原生媒体 / codec 路径，WebView、浏览器布局和短素材循环并非复现的必要条件。native 对照不是独立冷启动，不能据此认定固定三路硬件上限、唯一芯片故障或系统无错误。四路失败仍是已知阻断，详细范围及私有报告路径 / SHA-256 见 [1.3.6 QA](docs/QA.md#fix-136-20261201) 与 [测试证据](docs/TESTS.md#fix-136-20261201)。以下 1.3.5 及更早小节完整保留为历史，其中“当前”指各自冻结时点。
 
 ## 1.3.5 当前验收：PARTIAL_WITH_KNOWN_FAILURE
 
@@ -38,7 +50,7 @@
 
 ## 安装到投影仪
 
-1. 将 `Z7X-Browser-v1.3.5.apk` 复制到 U 盘，插入投影仪的 USB 接口。
+1. 将 `Z7X-Browser-v1.3.6.apk` 复制到 U 盘，插入投影仪的 USB 接口；本轮候选仍在验证，先核对实际发布状态与校验值。
 2. 在投影仪中使用现有文件管理器找到该 APK 并打开。若系统要求授权“安装未知应用 / 允许此来源”，只为此次使用的文件管理器授权。
 3. 完成安装，在应用列表中打开“灯塔浏览器”。桌面支持电视应用入口时，也可在电视应用列表中找到它。
 4. 不同 GMUI 固件的菜单、文件管理器和第三方安装策略可能不同。若文件管理器不显示 APK，或固件明确禁止安装，请使用机器当前固件允许的安装方式并查阅极米官方支持；不要把此安装说明当作所有 Z7X 固件均开放侧载的保证。
@@ -47,7 +59,7 @@
 
 ```powershell
 adb connect 192.0.2.1:5555
-adb install -r .\Z7X-Browser-v1.3.5.apk
+adb install -r .\Z7X-Browser-v1.3.6.apk
 ```
 
 不需要为安装进行刷机或修改系统。安装完成后可关闭不再需要的调试服务和安装来源授权。
@@ -127,7 +139,7 @@ adb install -r .\Z7X-Browser-v1.3.5.apk
 浏览器源码位于 `app/src/main/`，可选旧版代理管理器源码位于 `proxy/src/main/`，共享网络代码位于 `shared/src/`，构建脚本位于 `scripts/`。在 Windows PowerShell 中构建浏览器：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Version 1.3.5 -VersionCode 16
+powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Version 1.3.6 -VersionCode 17
 ```
 
 仅在维护旧版兼容工具时，另行运行 `python .\scripts\build-proxy.py`；日常 FlClash 流程不需要它。

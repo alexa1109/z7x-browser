@@ -6,6 +6,9 @@ only native UI, remote key events and a page reporting its own state to HTTP.
 The optional --sequential-video mode pauses each of the first three videos
 before leaving its pane. A pass in that mode does not prove simultaneous
 four-video playback; the default mode retains that separate assertion.
+--entry-video starts from a playing MainActivity video page, checks retirement
+of that document, and verifies restored page state and fresh frame progress
+after normal four-window exit, even if a four-video assertion failed.
 """
 import argparse
 from copy import deepcopy
@@ -16,6 +19,7 @@ import json
 import math
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -55,6 +59,168 @@ PLAY_ERRORS = frozenset(('', 'AbortError', 'NotAllowedError', 'NotSupportedError
 PLAY_STATES = frozenset(('not_requested', 'pending', 'fulfilled', 'rejected', 'unavailable', 'threw'))
 MAX_METRICS_BYTES = 32768
 MAX_MEDIA_REQUESTS = 64
+MAX_ENTRY_DOCUMENTS = 64
+MAX_ENTRY_REPORT_HISTORY = 16
+FOUR_WINDOW_ACTIONS = ('进入当前窗口', '网址 / 搜索', '选择其他窗口', '后退', '前进', '重新加载',
+                       'TV 焦点（兼容）', '光标模式', '翻页模式', '向下翻页（退出视频全屏）',
+                       '向上翻页', '关闭当前窗口', '返回单窗口浏览器')
+
+
+def entry_fixture_html(token):
+    """Change only the optional owned launch fixture; default HTML stays byte-identical."""
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{12}', token):
+        raise ValueError('Invalid owned entry marker')
+    page = HTML.replace(b'if(/^\\/[0-3]$/.test(location.pathname)){',
+                        b"if(/^\\/[0-3]$/.test(location.pathname)||location.pathname==='/launch'){")
+    page = page.replace(b'metricsFailures=0;', b"metricsFailures=0,entryMarker='',entryStorage=false;")
+    page = page.replace(b'<video id=movie controls', b'<button id=entrymark>Mark entry state</button><video id=movie controls')
+    page = page.replace(b'preload=auto', b'preload=none')
+    state = ("media.style.position='sticky';media.style.top='0';"
+             "try{entryMarker=localStorage.getItem('fourpane-entry-marker')||'';entryStorage=true;}catch(e){}"
+             "document.getElementById('entrymark').onclick=function(){try{localStorage.setItem('fourpane-entry-marker','"
+             + token + "');entryMarker=localStorage.getItem('fourpane-entry-marker')||'';entryStorage=true;}"
+             "catch(e){entryStorage=false;}window.scrollTo(0,180);};").encode('ascii')
+    page = page.replace(b"movie=document.getElementById('movie');movie.muted=true;",
+                        b"movie=document.getElementById('movie');movie.muted=true;" + state)
+    page = page.replace(b"childMessage:document.documentElement.dataset.fromChild||'',",
+                        b"childMessage:document.documentElement.dataset.fromChild||'',entryMarker:entryMarker,entryStorage:entryStorage,")
+    # Quality totalVideoFrames is not a decoded-frame counter. Keep its source
+    # and use non-dropped frame progress for this optional strict sentinel.
+    page = page.replace(b'decodedFrames:movie?finiteNumber(quality?quality.totalVideoFrames:movie.webkitDecodedFrameCount):null,',
+                        b"counterSource:quality?'quality':(movie&&typeof movie.webkitDecodedFrameCount==='number'?'webkit':'none'),totalFrames:quality?finiteNumber(quality.totalVideoFrames):null,decodedFrames:movie&&!quality?finiteNumber(movie.webkitDecodedFrameCount):null,")
+    return page
+
+
+def entry_progress(before, after):
+    """Media time and explicit counter progress are both required, never mere presence."""
+    a, b = before.get('mediaDiagnostic', {}), after.get('mediaDiagnostic', {})
+    source = b.get('counterSource', 'none')
+    def delta(key):
+        first, last = a.get(key), b.get(key)
+        return last - first if safe_number(first) and safe_number(last) else None
+    decoded, total, dropped = (delta(key) for key in ('decodedFrames', 'totalFrames', 'droppedFrames'))
+    frames = (total - dropped if source == 'quality' and total is not None and dropped is not None
+              else decoded if source == 'webkit' else None)
+    advance = after.get('mediaAdvance', 0) - before.get('mediaAdvance', 0)
+    reasons = []
+    if before.get('instance') != after.get('instance'): reasons.append('entry_document_changed_during_play')
+    if before.get('path') != '/launch' or after.get('path') != '/launch': reasons.append('entry_path_changed')
+    if after.get('ticks', 0) <= before.get('ticks', 0): reasons.append('entry_metrics_not_fresh')
+    if b.get('errorCode') or after.get('playError'): reasons.append('entry_media_error')
+    if after.get('paused') or not after.get('muted') or after.get('readyState', 0) < 2: reasons.append('entry_media_not_playing')
+    if b.get('playPromiseState') not in ('fulfilled', 'unavailable'): reasons.append('entry_play_promise_unsettled')
+    if b.get('visibilityState') != 'visible': reasons.append('entry_document_hidden')
+    if not b.get('sourceIsFixture'): reasons.append('entry_source_not_fixture')
+    if advance <= .5: reasons.append('entry_media_time_not_advancing')
+    if a.get('counterSource') != source: reasons.append('entry_counter_source_changed')
+    if frames is None or frames <= 0: reasons.append('entry_frame_counter_not_advancing')
+    if source == 'quality' and (total is None or dropped is None or total < 0 or dropped < 0): reasons.append('entry_quality_counter_reset')
+    return {'passed': not reasons, 'reasons': reasons, 'counter_source': source,
+            'advance_delta': advance, 'decoded_delta': decoded, 'total_delta': total,
+            'dropped_delta': dropped, 'non_dropped_delta': total - dropped if total is not None and dropped is not None else None,
+            'before': deepcopy(before), 'after': deepcopy(after)}
+
+
+def entry_restoration(before, after, token):
+    reasons = []
+    if after.get('path') != '/launch': reasons.append('restored_entry_path_differs')
+    if not after.get('instance') or after.get('instance') == before.get('instance'): reasons.append('old_entry_document_not_retired')
+    if not after.get('entryStorage') or after.get('entryMarker') != token: reasons.append('entry_persistent_marker_not_restored')
+    before_y = max(before.get('y', 0), before.get('rootY', 0))
+    after_y = max(after.get('y', 0), after.get('rootY', 0))
+    if before_y < 100 or abs(after_y - before_y) > 12: reasons.append('entry_scroll_state_not_restored')
+    if after.get('mediaDiagnostic', {}).get('visibilityState') != 'visible': reasons.append('restored_entry_document_hidden')
+    return {'passed': not reasons, 'reasons': reasons, 'scroll_before': before_y, 'scroll_after': after_y,
+            'document_recreated': before.get('instance') != after.get('instance'), 'after': deepcopy(after)}
+
+
+class EntryDocumentReports:
+    """Bounded optional evidence, independent of the legacy latest-by-path map.
+
+    A reordered or duplicate sequence cannot roll back the accepted state or
+    make a reporting document look quiet: every arrival updates last_received.
+    Callers use the fixture lock for both writes and snapshots.
+    """
+    def __init__(self, limit=MAX_ENTRY_DOCUMENTS):
+        self.limit = limit
+        self.records = {}
+        self.evicted = 0
+
+    def record(self, value):
+        key = (value['path'], value['instance'])
+        record = self.records.get(key)
+        if record is None:
+            if len(self.records) >= self.limit:
+                self.records.pop(next(iter(self.records)))
+                self.evicted += 1
+            record = {'path': key[0], 'instance': key[1], 'first_received': value['received'],
+                      'last_received': value['received'], 'reports': 0,
+                      'sequence_rejections': 0, 'recent_reports': [], 'state': {}}
+            self.records[key] = record
+        record['last_received'] = value['received']
+        record['reports'] += 1
+        accepted = not record['state'] or value['ticks'] > record['state']['ticks']
+        record['recent_reports'].append({'ticks': value['ticks'], 'received': value['received'], 'accepted': accepted})
+        del record['recent_reports'][:-MAX_ENTRY_REPORT_HISTORY]
+        if accepted:
+            record['state'] = deepcopy(value)
+        else:
+            record['sequence_rejections'] += 1
+        return accepted
+
+    def document(self, instance, path='/launch'):
+        record = deepcopy(self.records.get((path, instance), {}))
+        if record:
+            record['history_complete'] = self.evicted == 0
+        return record
+
+    def instances(self, path='/launch'):
+        return {instance for record_path, instance in self.records if record_path == path}
+
+    def snapshot(self):
+        return {'evicted_documents': self.evicted,
+                'documents': [self.document(instance, path) for path, instance in self.records]}
+
+
+def entry_document_quiet(before, after, instance, now):
+    """Only the original Main document's own evidence can prove its silence."""
+    reasons = []
+    if not before or not after:
+        reasons.append('old_entry_document_evidence_missing')
+    if any(record.get('history_complete') is not True for record in (before, after)):
+        reasons.append('old_entry_document_history_incomplete')
+    if any(record.get('path') != '/launch' or record.get('instance') != instance for record in (before, after)):
+        reasons.append('old_entry_document_identity_differs')
+    if any(record.get('sequence_rejections', 0) for record in (before, after)):
+        reasons.append('old_entry_document_sequence_rejected')
+    if (before.get('reports') != after.get('reports')
+            or before.get('last_received') != after.get('last_received')
+            or before.get('state', {}).get('ticks') != after.get('state', {}).get('ticks')):
+        reasons.append('old_entry_document_still_reporting')
+    if now - after.get('last_received', now) < 1:
+        reasons.append('old_entry_document_quiet_window_not_reached')
+    return {'passed': not reasons, 'reasons': reasons, 'before': deepcopy(before), 'after': deepcopy(after)}
+
+
+def entry_restored_document(before, documents, known_instances, since, now, token):
+    """Select one new document created during normal exit; known pane0 is ineligible."""
+    candidates = [record for record in documents
+                  if record.get('path') == '/launch' and record.get('instance') not in known_instances
+                  and record.get('first_received', 0) >= since
+                  and now - record.get('state', {}).get('received', 0) < 2]
+    result = {'passed': False, 'candidate_instances': [record['instance'] for record in candidates], 'reasons': []}
+    if len(candidates) != 1:
+        result['reasons'].append('restored_entry_document_not_unique_and_fresh')
+        return result
+    record = candidates[0]
+    result.update(entry_restoration(before, record['state'], token))
+    if record.get('history_complete') is not True:
+        result['reasons'].append('restored_entry_document_history_incomplete')
+    if record.get('sequence_rejections', 0):
+        result['reasons'].append('restored_entry_document_sequence_rejected')
+    result['passed'] = not result['reasons']
+    result['state'] = deepcopy(record['state'])
+    return result
 
 
 def safe_number(value):
@@ -73,6 +239,11 @@ def sanitize_metrics(value):
     if any(not safe_number(value.get(key)) for key in numbers) or any(type(value.get(key)) is not bool for key in booleans):
         return None
     result = {key: value[key] for key in ('path', 'instance') + numbers + booleans}
+    marker = value.get('entryMarker')
+    if isinstance(marker, str) and (not marker or re.fullmatch(r'[0-9a-f]{12}', marker)):
+        result['entryMarker'] = marker
+    if type(value.get('entryStorage')) is bool:
+        result['entryStorage'] = value['entryStorage']
     child = value.get('childMessage', '')
     result['childMessage'] = child if isinstance(child, str) and (not child or PAGE_PATH.fullmatch(child)) else ''
     error = value.get('playError', '')
@@ -81,7 +252,7 @@ def sanitize_metrics(value):
     diagnostic = {}
     if isinstance(raw, dict):
         for key in ('networkState', 'errorCode', 'duration', 'videoWidth', 'videoHeight', 'playAttempts',
-                    'playElapsedMs', 'decodedFrames', 'droppedFrames', 'metricsFailures'):
+                    'playElapsedMs', 'decodedFrames', 'totalFrames', 'droppedFrames', 'metricsFailures'):
             item = raw.get(key)
             if item is None or safe_number(item):
                 diagnostic[key] = item
@@ -94,6 +265,9 @@ def sanitize_metrics(value):
         visibility = raw.get('visibilityState')
         if isinstance(visibility, str) and visibility in ('visible', 'hidden', 'prerender', 'other'):
             diagnostic['visibilityState'] = visibility
+        source = raw.get('counterSource')
+        if isinstance(source, str) and source in ('quality', 'webkit', 'none'):
+            diagnostic['counterSource'] = source
         for key in ('buffered', 'seekable'):
             ranges = raw.get(key, [])
             diagnostic[key] = [list(pair) for pair in ranges[:8]
@@ -116,7 +290,7 @@ def sanitize_metrics(value):
     return result
 
 
-def fixture_response(method, target, headers, video_data):
+def fixture_response(method, target, headers, video_data, entry_token=None):
     """Return a bounded single-range response; HEAD always ignores Range."""
     try:
         path = urllib.parse.urlsplit(target).path
@@ -124,6 +298,8 @@ def fixture_response(method, target, headers, video_data):
         path = ''
     route = 'video' if path == '/navigation-test.mp4' else 'page' if PAGE_PATH.fullmatch(path) else 'unknown'
     body = video_data if route == 'video' else HTML if route == 'page' else b''
+    if route == 'page' and path == '/launch' and entry_token is not None:
+        body = entry_fixture_html(entry_token)
     status, first, last, range_kind = (200 if route != 'unknown' else 404), None, None, 'absent'
     response_headers = {'Cache-Control': 'no-store', 'Content-Type': 'video/mp4' if route == 'video' else 'text/html; charset=utf-8'}
     if route == 'video':
@@ -170,7 +346,7 @@ def fixture_response(method, target, headers, video_data):
             'route': route, 'range_kind': range_kind, 'range_start': first, 'range_end': last}
 
 
-def make_fixture_handler(video_data, seen, diagnostics, lock):
+def make_fixture_handler(video_data, seen, diagnostics, lock, entry_token=None, entry_documents=None):
     diagnostics.update({'requests': 0, 'metrics_accepted': 0, 'metrics_rejected': 0,
                         'disconnects': 0, 'media_requests': [], 'media_records_dropped': 0})
 
@@ -214,10 +390,10 @@ def make_fixture_handler(video_data, seen, diagnostics, lock):
                                         'body_bytes_sent': sent, 'completed': completed, 'disconnected': disconnected})
 
         def do_GET(self):
-            self._respond(fixture_response('GET', self.path, self.headers, video_data))
+            self._respond(fixture_response('GET', self.path, self.headers, video_data, entry_token))
 
         def do_HEAD(self):
-            self._respond(fixture_response('HEAD', self.path, self.headers, video_data))
+            self._respond(fixture_response('HEAD', self.path, self.headers, video_data, entry_token))
 
         def do_POST(self):
             status, value = 400, None
@@ -237,7 +413,8 @@ def make_fixture_handler(video_data, seen, diagnostics, lock):
                     if value is not None:
                         value['received'] = time.monotonic()
                         with lock:
-                            seen[value['path']] = value
+                            if entry_documents is None or entry_documents.record(value):
+                                seen[value['path']] = value
                         status = 204
             except (ValueError, UnicodeError, TypeError, RecursionError):
                 pass
@@ -254,6 +431,219 @@ def make_fixture_handler(video_data, seen, diagnostics, lock):
                            'body': b'', 'route': 'metrics', 'range_kind': 'absent', 'range_start': None, 'range_end': None})
 
     return Handler
+
+
+def browser_pid(output):
+    pids = []
+    for line in output.decode('utf-8', 'replace').splitlines():
+        columns = line.split()
+        if (len(columns) >= 3 and columns[-1] == 'com.lantern.tvbrowser'
+                and re.fullmatch(r'[0-9]{1,10}', columns[1]) and 0 < int(columns[1]) < 2 ** 31):
+            pids.append(int(columns[1]))
+    if len(pids) > 1:
+        raise AssertionError('Ambiguous main-browser PID')
+    return pids[0] if pids else None
+
+
+def activity_observation(output):
+    """Keep owned activity booleans only; ignore historical last-paused records."""
+    lines = output.decode('utf-8', 'replace').splitlines()
+    records = [line for line in lines if re.match(r'^\s*(?:\*\s*)?(?:Hist|Run) #\d+:', line)]
+    resumed = [line for line in lines if re.match(
+        r'^\s*(?:mResumedActivity|ResumedActivity|topResumedActivity|mFocusedActivity)\s*[:=]', line)]
+    def owned(line, activity):
+        return bool(re.search(r'\bcom\.lantern\.tvbrowser/(?:\.|com\.lantern\.tvbrowser\.)'
+                              + activity + r'(?=[\s}])', line))
+    return {'active_records_readable': bool(records),
+            'multiwindow_active': any(owned(line, 'MultiWindowActivity') for line in records + resumed),
+            'multiwindow_resumed': any(owned(line, 'MultiWindowActivity') for line in resumed),
+            'main_resumed': any(owned(line, 'MainActivity') for line in resumed)}
+
+
+def exit_ui_observation(root):
+    """Only native owned dialog labels can authorize the normal exit click."""
+    parents = {id(child): parent for parent in root.iter() for child in parent}
+    nodes = []
+    for node in root.iter('node'):
+        ancestor, web = node, False
+        while ancestor is not None:
+            if ancestor.get('class', '').endswith('WebView'):
+                web = True; break
+            ancestor = parents.get(id(ancestor))
+        if not web:
+            nodes.append(node)
+    titles = [node.get('text', '') for node in nodes
+              if node.get('resource-id', '').endswith('/alertTitle')]
+    tools = len(titles) == 1 and bool(re.fullmatch(r'窗口 [1-4] · 四窗口工具', titles[0]))
+    address = len(titles) == 1 and bool(re.fullmatch(r'窗口 [1-4] · 网址 / 搜索', titles[0]))
+    result = {'dialog': 'tools' if tools else 'address' if address else 'other' if titles else 'none',
+              'multiwindow_hint': any(node.get('text', '').startswith('选窗：')
+                                      or re.fullmatch(r'窗口 [1-4] 操作中 · 返回键选窗 · 菜单 / 长按确认：工具',
+                                                      node.get('text', '')) for node in nodes),
+              'list_focused': False, 'footer_focused': False, 'exit_bounds': None,
+              'cancel_bounds': None, 'visible_indices': []}
+    def bounds(node):
+        match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        values = list(map(int, match.groups())) if match else []
+        return values if (len(values) == 4 and 0 <= values[0] < values[2] <= 16384
+                          and 0 <= values[1] < values[3] <= 16384) else None
+    if address:
+        cancel = [node for node in nodes if node.get('class') == 'android.widget.Button'
+                  and node.get('text') == '取消']
+        result['cancel_bounds'] = bounds(cancel[0]) if len(cancel) == 1 else None
+    if tools:
+        listings = [node for node in nodes if node.get('class') == 'android.widget.ListView'
+                    and node.get('resource-id', '').endswith('/select_dialog_listview')]
+        result['footer_focused'] = any(node.get('class') == 'android.widget.Button'
+                                       and node.get('focused') == 'true' for node in nodes)
+        if len(listings) == 1:
+            listing = listings[0]
+            result['list_focused'] = any(node.get('focused') == 'true' for node in listing.iter('node'))
+            rows = list(listing.iter('node'))
+            result['visible_indices'] = sorted({FOUR_WINDOW_ACTIONS.index(node.get('text')) for node in rows
+                                                 if node.get('text') in FOUR_WINDOW_ACTIONS})
+            exits = [node for node in rows if node.get('text') == FOUR_WINDOW_ACTIONS[-1]]
+            result['exit_bounds'] = bounds(exits[0]) if len(exits) == 1 else None
+    return result
+
+
+class ReleaseFailure(RuntimeError):
+    pass
+
+
+def release_four_window(adb, key, ui, read_states, keep_process=False, expected_pid=None,
+                        sleep=time.sleep, clock=time.monotonic):
+    """Exit through owned UI, observe retirement, then apply explicit stop policy."""
+    report = {'normal_exit_verified': False, 'keep_process_requested': keep_process,
+              'fallback_force_stop_used': False, 'default_final_force_stop_used': False,
+              'same_process_preserved': False, 'pid_before': None, 'pid_after': None,
+              'activity_observations': [], 'ui_observations': [],
+              'codec_release_verified': False}
+    def activity():
+        observation = activity_observation(adb('shell', 'dumpsys', 'activity', 'activities'))
+        report['activity_observations'].append(observation)
+        report['activity_observations'] = report['activity_observations'][-24:]
+        return observation
+    def observe_ui():
+        observation = exit_ui_observation(ui())
+        report['ui_observations'].append(observation)
+        report['ui_observations'] = report['ui_observations'][-24:]
+        return observation
+    def pid():
+        return browser_pid(adb('shell', 'ps', '-A'))
+    def tap(bounds):
+        if bounds is None:
+            raise ReleaseFailure('owned_native_control_bounds_unavailable')
+        adb('shell', 'input', 'tap', str((bounds[0] + bounds[2]) // 2), str((bounds[1] + bounds[3]) // 2))
+        sleep(.2)
+    def pane_snapshot():
+        return {path: {field: value.get(field) for field in ('instance', 'ticks', 'received')}
+                for path, value in read_states().items()
+                if re.fullmatch(r'/(?:[0-3]|popup[0-9]{1,5})', path)}
+    try:
+        report['pid_before'] = pid()
+        before = activity()
+        if not before['active_records_readable']:
+            raise ReleaseFailure('activity_task_records_unreadable')
+        if before['multiwindow_active']:
+            if not before['multiwindow_resumed']:
+                raise ReleaseFailure('four_window_is_not_foreground')
+            observed = observe_ui()
+            if observed['dialog'] == 'address':
+                tap(observed['cancel_bounds'])
+                observed = observe_ui()
+            if observed['dialog'] == 'none':
+                key(82)
+                deadline = clock() + 6
+                while clock() < deadline:
+                    observed = observe_ui()
+                    if observed['dialog'] == 'tools':
+                        break
+                    sleep(.2)
+            for _ in range(18):
+                if observed['dialog'] != 'tools':
+                    raise ReleaseFailure('owned_four_window_tools_unavailable')
+                if observed['exit_bounds'] is not None:
+                    tap(observed['exit_bounds'])
+                    report['normal_exit_action'] = 'owned_tools_return_to_single_window'
+                    break
+                if observed['footer_focused']:
+                    key(19)
+                elif observed['list_focused'] and observed['visible_indices']:
+                    key(20)
+                else:
+                    raise ReleaseFailure('owned_tools_list_focus_unavailable')
+                observed = observe_ui()
+            else:
+                raise ReleaseFailure('owned_native_exit_item_unavailable')
+        else:
+            report['normal_exit_action'] = 'four_window_already_absent'
+        deadline = clock() + 10
+        while clock() < deadline:
+            after = activity()
+            if after['active_records_readable'] and not after['multiwindow_active'] and after['main_resumed']:
+                break
+            sleep(.25)
+        else:
+            raise ReleaseFailure('four_window_did_not_retire_to_main')
+        observed = observe_ui()
+        if observed['multiwindow_hint'] or observed['dialog'] in ('tools', 'address'):
+            raise ReleaseFailure('four_window_native_ui_still_present')
+        snapshot, quiet_since = pane_snapshot(), clock()
+        deadline = clock() + 5
+        report['pane_records_observed'] = len(snapshot)
+        while clock() < deadline:
+            sleep(.25)
+            current = pane_snapshot()
+            if current != snapshot:
+                snapshot, quiet_since = current, clock()
+            if clock() - quiet_since >= 1:
+                break
+        else:
+            raise ReleaseFailure('pane_metrics_continue_after_activity_exit')
+        report['pane_reports_quiet'] = True
+        report['pane_quiet_window_seconds'] = 1
+        report['pane_final_samples'] = snapshot
+        report['pid_after_normal_exit'] = pid()
+        if report['pid_after_normal_exit'] is None:
+            raise ReleaseFailure('main_browser_process_missing_after_normal_exit')
+        report['normal_exit_verified'] = True
+        report['retirement_evidence'] = 'no_active_four_window_record_main_resumed_native_ui_absent_pane_reports_quiet'
+        if keep_process:
+            report['pid_after'] = report['pid_after_normal_exit']
+            report['same_process_preserved'] = (report['pid_before'] == report['pid_after']
+                                                 and expected_pid == report['pid_after'])
+            if not report['same_process_preserved']:
+                raise ReleaseFailure('main_browser_pid_changed_before_or_during_normal_exit')
+        else:
+            report['default_final_force_stop_used'] = True
+            adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
+            report['pid_after'] = pid()
+            stopped = activity()
+            report['default_final_force_stop_verified'] = (report['pid_after'] is None
+                                                           and stopped['active_records_readable']
+                                                           and not stopped['multiwindow_active'])
+            if not report['default_final_force_stop_verified']:
+                raise ReleaseFailure('default_final_force_stop_not_verified')
+    except Exception as error:
+        report['normal_exit_error'] = str(error) if isinstance(error, ReleaseFailure) else 'device_or_native_ui_operation_failed'
+        report['normal_exit_error_type'] = type(error).__name__
+        report['same_process_preserved'] = False
+        report['fallback_force_stop_used'] = True
+        try:
+            adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
+            report['pid_after'] = pid()
+            stopped = activity()
+            report['fallback_force_stop_verified'] = (report['pid_after'] is None
+                                                       and stopped['active_records_readable']
+                                                       and not stopped['multiwindow_active'])
+        except Exception as fallback_error:
+            report['fallback_force_stop_verified'] = False
+            report['fallback_error_type'] = type(fallback_error).__name__
+    report['passed'] = (report['normal_exit_verified'] and not report['fallback_force_stop_used']
+                         and (report['same_process_preserved'] if keep_process
+                              else report.get('default_final_force_stop_verified', False)))
+    return report
 
 
 def self_test():
@@ -436,10 +826,289 @@ def self_test():
             Request(method='HEAD').do_HEAD()
         ok('http_media_history_is_bounded', len(diagnostics['media_requests']) == MAX_MEDIA_REQUESTS
            and diagnostics['media_records_dropped'] > 0)
+
+        class NativeReleaseFixture:
+            def __init__(self, address=False, exit_works=True, continued_metrics=False, changed_pid=False):
+                self.running = True; self.multi = True; self.dialog = 'address' if address else 'none'
+                self.exit_works = exit_works; self.continued_metrics = continued_metrics
+                self.changed_pid = changed_pid; self.elapsed = 0.; self.downs = 0; self.samples = 0
+                self.commands = []; self.keys = []
+
+            def sleep(self, seconds):
+                self.elapsed += seconds
+
+            def clock(self):
+                return self.elapsed
+
+            def adb(self, *parts):
+                self.commands.append(parts)
+                if parts == ('shell', 'ps', '-A'):
+                    number = 124 if self.changed_pid and not self.multi else 123
+                    return ('USER PID PPID NAME\n' +
+                            ('u0_a1 ' + str(number) + ' 1 com.lantern.tvbrowser\n' if self.running else '')).encode()
+                if parts == ('shell', 'dumpsys', 'activity', 'activities'):
+                    name = 'MultiWindowActivity' if self.multi else 'MainActivity' if self.running else 'Launcher'
+                    package = 'com.lantern.tvbrowser' if self.running else 'com.android.launcher'
+                    lines = ['* Hist #0: ActivityRecord{123 u0 ' + package + '/.' + name + ' t1}',
+                             'mResumedActivity: ActivityRecord{123 u0 ' + package + '/.' + name + ' t1}']
+                    return ('\n'.join(lines)).encode()
+                if parts[:3] == ('shell', 'input', 'tap'):
+                    if self.dialog == 'address':
+                        self.dialog = 'none'
+                    elif self.dialog == 'tools' and self.downs >= 2 and self.exit_works:
+                        self.multi = False; self.dialog = 'none'
+                    return b''
+                if parts == ('shell', 'am', 'force-stop', 'com.lantern.tvbrowser'):
+                    self.running = False; self.multi = False; self.dialog = 'none'; return b''
+                raise AssertionError('Unexpected mock device action')
+
+            def key(self, code):
+                self.keys.append(code)
+                if code == 82:
+                    self.dialog = 'tools'
+                elif code == 20 and self.dialog == 'tools':
+                    self.downs += 1
+                else:
+                    raise AssertionError('Unobserved mock navigation action')
+
+            def ui(self):
+                root = ET.Element('hierarchy')
+                if self.multi:
+                    ET.SubElement(root, 'node', {'text': '选窗：方向键切换 · 确认进入 / 新建 · 菜单键操作 · 返回单窗口'})
+                if self.dialog in ('tools', 'address'):
+                    title = '窗口 1 · 四窗口工具' if self.dialog == 'tools' else '窗口 1 · 网址 / 搜索'
+                    ET.SubElement(root, 'node', {'text': title, 'resource-id': 'android:id/alertTitle'})
+                if self.dialog == 'tools':
+                    listing = ET.SubElement(root, 'node', {'class': 'android.widget.ListView',
+                        'resource-id': 'android:id/select_dialog_listview', 'focused': 'true'})
+                    label = FOUR_WINDOW_ACTIONS[-1] if self.downs >= 2 else FOUR_WINDOW_ACTIONS[self.downs]
+                    ET.SubElement(listing, 'node', {'text': label, 'bounds': '[10,20][210,80]'})
+                elif self.dialog == 'address':
+                    ET.SubElement(root, 'node', {'class': 'android.widget.Button', 'text': '取消',
+                                               'bounds': '[30,40][230,100]'})
+                return root
+
+            def states(self):
+                self.samples += 1
+                count = self.samples if self.continued_metrics else 1
+                return {'/0': {'instance': '1000-0.5', 'ticks': count, 'received': count},
+                        '/launch': {'instance': '1001-0.5', 'ticks': self.samples, 'received': self.samples}}
+
+            def release(self, keep=True):
+                return release_four_window(self.adb, self.key, self.ui, self.states, keep_process=keep,
+                                           expected_pid=123, sleep=self.sleep, clock=self.clock)
+
+        native = NativeReleaseFixture(address=True)
+        released = native.release()
+        ok('normal_native_exit_cancels_owned_address_and_preserves_same_process', released['passed']
+           and released['normal_exit_verified'] and released['same_process_preserved']
+           and released['pid_before'] == released['pid_after'] == 123
+           and not released['fallback_force_stop_used'] and not released['default_final_force_stop_used'])
+        ok('normal_exit_uses_observed_owned_menu_and_never_blind_back', native.keys == [82, 20, 20]
+           and 4 not in native.keys and released['normal_exit_action'] == 'owned_tools_return_to_single_window'
+           and released['pane_reports_quiet'] and released['pane_records_observed'] == 1
+           and not released['codec_release_verified'])
+        native = NativeReleaseFixture(); released = native.release(keep=False)
+        ok('default_stop_is_separate_from_exception_fallback_and_follows_normal_exit', released['passed']
+           and released['normal_exit_verified'] and released['default_final_force_stop_used']
+           and released['default_final_force_stop_verified'] and not released['fallback_force_stop_used']
+           and released['pid_after'] is None)
+        for name, options, reason in [('exit_not_retired', {'exit_works': False}, 'four_window_did_not_retire_to_main'),
+                                      ('live_pane_after_exit', {'continued_metrics': True}, 'pane_metrics_continue_after_activity_exit'),
+                                      ('pid_changed', {'changed_pid': True}, 'main_browser_pid_changed_before_or_during_normal_exit')]:
+            native = NativeReleaseFixture(**options); released = native.release()
+            ok('fallback_cannot_claim_same_process_or_pass_' + name, not released['passed']
+               and not released['same_process_preserved'] and released['fallback_force_stop_used']
+               and released['fallback_force_stop_verified'] and released['normal_exit_error'] == reason)
+        native = NativeReleaseFixture(); native.dialog = 'tools'; native.downs = 2
+        root = ET.Element('hierarchy'); web = ET.SubElement(root, 'node', {'class': 'android.webkit.WebView'})
+        for node in list(native.ui()):
+            web.append(node)
+        spoofed = exit_ui_observation(root)
+        ok('dom_labels_cannot_authorize_native_exit_or_hide_active_panes', spoofed['dialog'] == 'none'
+           and spoofed['exit_bounds'] is None and not spoofed['multiwindow_hint'])
+        historical = (b'* Hist #0: ActivityRecord{123 u0 com.lantern.tvbrowser/.MainActivity t1}\n'
+                      b'mResumedActivity: ActivityRecord{123 u0 com.lantern.tvbrowser/.MainActivity t1}\n'
+                      b'mLastPausedActivity: ActivityRecord{124 u0 com.lantern.tvbrowser/.MultiWindowActivity t1}')
+        observed = activity_observation(historical)
+        ok('activity_retirement_ignores_historical_last_paused_record', observed['active_records_readable']
+           and observed['main_resumed'] and not observed['multiwindow_active'])
+        ok('unrecognized_activity_dump_cannot_prove_retirement', not activity_observation(b'PRIVATE_DUMP')['active_records_readable'])
         ok('all_real_io_guards_remain_unused', not any(forbidden_calls.values()))
     print(json.dumps({'result': 'PASS', 'checks': len(checks), 'network_requests': forbidden_calls['network'],
                       'device_or_subprocess_commands': forbidden_calls['subprocess'],
                       'files_read_or_written': forbidden_calls['file_io'], 'checks_passed': checks}))
+
+
+def entry_video_self_test():
+    """Additional pure host tests; default self_test() and its 60 checks stay intact."""
+    import socket
+    from unittest.mock import patch
+    checks = []
+    forbidden = {'network': 0, 'subprocess': 0, 'files': 0}
+    def blocked(kind):
+        def fail(*_args, **_kwargs):
+            forbidden[kind] += 1
+            raise AssertionError('entry_self_test_attempted_real_' + kind)
+        return fail
+    def ok(name, value):
+        if not value:
+            raise AssertionError(name)
+        checks.append(name)
+    with patch('socket.socket', blocked('network')), \
+            patch.object(http.server, 'ThreadingHTTPServer', blocked('network')), \
+            patch.object(subprocess, 'run', blocked('subprocess')), \
+            patch.object(subprocess, 'check_output', blocked('subprocess')), \
+            patch.object(Path, 'open', blocked('files')), \
+            patch.object(Path, 'read_bytes', blocked('files')), \
+            patch.object(Path, 'read_text', blocked('files')), \
+            patch.object(Path, 'write_bytes', blocked('files')), \
+            patch.object(Path, 'write_text', blocked('files')):
+        token, video = '0123456789ab', b'local-synthetic-fixture'
+        launch = fixture_response('GET', '/launch', {}, video)
+        entry = fixture_response('GET', '/launch', {}, video, token)
+        ok('default_launch_remains_original_video_free_html', launch['body'] == HTML
+           and b"location.pathname==='/launch'" not in launch['body'])
+        ok('entry_flag_adds_launch_video_and_real_state_control', entry['body'] != HTML
+           and b"location.pathname==='/launch'" in entry['body'] and b'Mark entry state' in entry['body']
+           and b'preload=none' in entry['body'] and token.encode() in entry['body'])
+        ok('entry_flag_does_not_change_four_pane_or_popup_fixtures',
+           all(fixture_response('GET', path, {}, video, token)['body'] == HTML for path in ('/0', '/1', '/2', '/3', '/popup1')))
+        head = fixture_response('HEAD', '/launch', {}, video, token)
+        ok('entry_head_uses_correct_length_without_body', not head['body']
+           and head['headers']['Content-Length'] == str(len(entry['body'])))
+        ok('entry_keeps_quality_total_distinct_from_decoded', b'totalFrames:quality?' in entry['body']
+           and b'decodedFrames:movie&&!quality?' in entry['body']
+           and b'decodedFrames:movie?finiteNumber(quality?quality.totalVideoFrames' not in entry['body'])
+        before = {'path': '/launch', 'instance': '1000-0.5', 'ticks': 3, 'y': 180, 'rootY': 180, 'viewport': 303,
+                  'openerReady': False, 'childMessage': '', 'mediaTime': 1., 'mediaAdvance': 1.,
+                  'paused': False, 'muted': True, 'readyState': 4, 'playError': '',
+                  'entryMarker': token, 'entryStorage': True,
+                  'mediaDiagnostic': {'errorCode': 0, 'sourceIsFixture': True, 'playPromiseState': 'fulfilled',
+                                      'visibilityState': 'visible', 'counterSource': 'webkit', 'decodedFrames': 12,
+                                      'totalFrames': None, 'droppedFrames': 0}}
+        after = deepcopy(before); after.update(ticks=8, mediaAdvance=2., mediaTime=2.)
+        after['mediaDiagnostic']['decodedFrames'] = 24
+        ok('entry_webkit_requires_real_time_and_decoded_progress', entry_progress(before, after)['passed'])
+        for name, update in (('paused', {'paused': True}), ('time_stalled', {'mediaAdvance': 1.}),
+                             ('document_changed', {'instance': '1001-0.5'}), ('not_fresh', {'ticks': 3}),
+                             ('wrong_page', {'path': '/0'})):
+            changed = deepcopy(after); changed.update(update)
+            ok('entry_progress_rejects_' + name, not entry_progress(before, changed)['passed'])
+        changed = deepcopy(after); changed['mediaDiagnostic']['decodedFrames'] = 12
+        ok('entry_element_presence_and_time_alone_do_not_prove_frames', not entry_progress(before, changed)['passed'])
+        changed = deepcopy(after); changed['mediaDiagnostic']['errorCode'] = 3
+        ok('entry_media_error_cannot_pass_even_with_progress', not entry_progress(before, changed)['passed'])
+        quality_before, quality_after = deepcopy(before), deepcopy(after)
+        quality_before['mediaDiagnostic'].update(counterSource='quality', decodedFrames=None, totalFrames=12, droppedFrames=0)
+        quality_after['mediaDiagnostic'].update(counterSource='quality', decodedFrames=None, totalFrames=24, droppedFrames=12)
+        ok('entry_quality_all_dropped_does_not_pass', not entry_progress(quality_before, quality_after)['passed'])
+        quality_after['mediaDiagnostic']['droppedFrames'] = 11
+        ok('entry_quality_requires_positive_non_dropped_progress', entry_progress(quality_before, quality_after)['passed'])
+        restored = deepcopy(before); restored['instance'] = '2000-0.5'
+        ok('restored_path_marker_scroll_and_fresh_document_are_required', entry_restoration(before, restored, token)['passed'])
+        for name, update in (('old_document', {'instance': before['instance']}), ('wrong_path', {'path': '/0'}),
+                             ('marker_lost', {'entryMarker': ''}), ('scroll_lost', {'y': 0, 'rootY': 0}),
+                             ('storage_unavailable', {'entryStorage': False})):
+            changed = deepcopy(restored); changed.update(update)
+            ok('entry_restore_rejects_' + name, not entry_restoration(before, changed, token)['passed'])
+        clean = sanitize_metrics(before)
+        ok('sanitizer_keeps_only_bounded_entry_marker_and_explicit_frame_source', clean['entryMarker'] == token
+           and clean['entryStorage'] and clean['mediaDiagnostic']['counterSource'] == 'webkit')
+        changed = deepcopy(before); changed['entryMarker'] = 'private-token-value'
+        ok('sanitizer_drops_arbitrary_entry_marker', 'entryMarker' not in sanitize_metrics(changed))
+        documents, seen, diagnostics = EntryDocumentReports(), {}, {}
+        handler = make_fixture_handler(video, seen, diagnostics, threading.Lock(), token, documents)
+        class Request(handler):
+            def __init__(self, value):
+                body = json.dumps(value).encode()
+                self.command = 'POST'; self.path = '/metrics'
+                self.headers = {'Content-Length': str(len(body))}
+                self.rfile = io.BytesIO(body); self.wfile = io.BytesIO()
+                self.connection = type('Connection', (), {'settimeout': lambda *_: None})()
+                self.close_connection = False; self.status = None
+            def send_response(self, status): self.status = status
+            def send_header(self, *_): pass
+            def end_headers(self): pass
+        def post(value, received):
+            request = Request(value)
+            with patch.object(time, 'monotonic', return_value=received):
+                request.do_POST()
+            if request.status != 204:
+                raise AssertionError('entry_host_fixture_rejected_controlled_metrics')
+        post(before, 10)
+        quiet_before = documents.document(before['instance'])
+        pane0 = deepcopy(before); pane0.update(instance='1500-0.5', ticks=1, y=0, rootY=0)
+        post(pane0, 11)
+        ok('same_launch_path_keeps_distinct_main_and_pane0_documents', len(documents.records) == 2
+           and seen['/launch']['instance'] == pane0['instance']
+           and documents.document(before['instance'])['state']['instance'] == before['instance'])
+        quiet_after = documents.document(before['instance'])
+        ok('new_pane0_reports_do_not_invalidate_retired_main_silence',
+           entry_document_quiet(quiet_before, quiet_after, before['instance'], 12.2)['passed'])
+        post(after, 11.5); pane0['ticks'] += 1; post(pane0, 12)
+        ok('continuing_main_ticks_fail_even_when_latest_path_is_pane0',
+           seen['/launch']['instance'] == pane0['instance']
+           and not entry_document_quiet(quiet_before, documents.document(before['instance']), before['instance'], 13.2)['passed'])
+        ok('missing_original_main_evidence_fails_closed',
+           not entry_document_quiet({}, {}, before['instance'], 20)['passed'])
+        ok('wrong_instance_cannot_substitute_for_original_main',
+           not entry_document_quiet(documents.document(pane0['instance']), documents.document(pane0['instance']), before['instance'], 20)['passed'])
+        regressed = deepcopy(before); regressed['ticks'] = 2
+        post(regressed, 13)
+        original = documents.document(before['instance'])
+        ok('regressed_sequence_does_not_roll_back_accepted_main_state', original['state']['ticks'] == after['ticks']
+           and original['state']['received'] == 11.5 and original['last_received'] == 13
+           and original['sequence_rejections'] == 1)
+        ok('sequence_regression_cannot_manufacture_old_main_quietness',
+           not entry_document_quiet(original, original, before['instance'], 20)['passed'])
+        post(after, 14)
+        ok('duplicate_sequence_is_retained_as_rejected_arrival',
+           documents.document(before['instance'])['sequence_rejections'] == 2
+           and documents.document(before['instance'])['last_received'] == 14)
+        for index in range(MAX_ENTRY_REPORT_HISTORY + 5):
+            pane0['ticks'] += 1; post(pane0, 15 + index)
+        ok('per_document_sequence_history_is_bounded',
+           len(documents.document(pane0['instance'])['recent_reports']) == MAX_ENTRY_REPORT_HISTORY)
+        bounded = EntryDocumentReports(limit=2)
+        for index in range(3):
+            value = deepcopy(before); value.update(instance=str(3000 + index), received=index)
+            bounded.record(value)
+        ok('document_history_eviction_is_bounded_and_recorded', len(bounded.records) == 2
+           and bounded.evicted == 1 and not bounded.document('3000'))
+        remaining = bounded.document('3001')
+        ok('evicted_history_cannot_pass_retirement_even_after_document_reappears',
+           not entry_document_quiet(remaining, remaining, '3001', 20)['passed'])
+        known = documents.instances()
+        ok('known_pane0_cannot_be_mistaken_for_restored_main',
+           not entry_restored_document(before, documents.snapshot()['documents'], known, 20, 21, token)['passed'])
+        post(restored, 20.5)
+        selected = entry_restored_document(before, documents.snapshot()['documents'], known, 20, 21, token)
+        ok('one_fresh_unknown_document_with_original_state_is_selected', selected['passed']
+           and selected['state']['instance'] == restored['instance']
+           and selected['candidate_instances'] == [restored['instance']])
+        ok('new_document_created_during_native_exit_is_eligible', selected['state']['received'] < 21)
+        ok('stale_restored_document_cannot_pass',
+           not entry_restored_document(before, documents.snapshot()['documents'], known, 20, 23, token)['passed'])
+        ok('document_known_before_exit_is_ineligible_even_with_restored_state',
+           not entry_restored_document(before, documents.snapshot()['documents'], known | {restored['instance']}, 20, 21, token)['passed'])
+        ok('document_created_before_exit_boundary_is_ineligible',
+           not entry_restored_document(before, documents.snapshot()['documents'], known, 20.6, 21, token)['passed'])
+        second = deepcopy(restored); second['instance'] = '2001-0.5'; post(second, 20.6)
+        ok('two_fresh_launch_documents_fail_uniqueness',
+           not entry_restored_document(before, documents.snapshot()['documents'], known, 20, 21, token)['passed'])
+        rejected = EntryDocumentReports()
+        value = deepcopy(restored); value.update(received=20.5); rejected.record(value)
+        value.update(ticks=1, received=20.6); rejected.record(value)
+        ok('restored_main_sequence_regression_cannot_pass',
+           not entry_restored_document(before, rejected.snapshot()['documents'], set(), 20, 21, token)['passed'])
+        ok('instance_evidence_serializes_without_tuple_keys_or_private_text',
+           'private-token-value' not in json.dumps(documents.snapshot())
+           and len(json.loads(json.dumps(documents.snapshot()))['documents']) == len(documents.records))
+        ok('all_real_entry_self_test_io_guards_unused', not any(forbidden.values()))
+    print(json.dumps({'result': 'PASS', 'checks': len(checks), 'network_requests': forbidden['network'],
+                      'device_or_subprocess_commands': forbidden['subprocess'], 'files_read_or_written': forbidden['files'],
+                      'checks_passed': checks}))
 
 
 def main():
@@ -448,11 +1117,19 @@ def main():
     p.add_argument('--physical-device', action='store_true', help='Explicitly allow native UI testing on a physical device')
     p.add_argument('--sequential-video', action='store_true',
                    help='Test videos one at a time with four live JS panes; does not test simultaneous four-video playback')
+    p.add_argument('--entry-video', action='store_true',
+                   help='Enter four-window mode from a playing Main video; verify old document retirement and restored page state plus strict single-video progress after native exit, including after four-video FAIL')
+    p.add_argument('--keep-process', action='store_true',
+                   help='After verified native four-window exit, preserve the same browser process for a separate single-video sentinel; abnormal cleanup may use a reported force-stop fallback')
     p.add_argument('--output-prefix', default='', help='Safe filename prefix for the result artifact')
     p.add_argument('--self-test', action='store_true', help='Run synthetic, in-memory fixture tests without ADB, files or networking')
+    p.add_argument('--self-test-entry-video', action='store_true', help='Run additional in-memory entry-video tests; default --self-test retains its original 60 checks')
     args = p.parse_args()
     if args.self_test:
         self_test()
+        return
+    if args.self_test_entry_video:
+        entry_video_self_test()
         return
     physical_device = not args.serial.startswith('emulator-')
     if physical_device and not args.physical_device:
@@ -466,7 +1143,9 @@ def main():
     video_data = VIDEO.read_bytes()
     fixture_lock = threading.Lock()
     http_diagnostics = {}
-    Handler = make_fixture_handler(video_data, seen, http_diagnostics, fixture_lock)
+    entry_token = secrets.token_hex(6) if args.entry_video else None
+    entry_documents = EntryDocumentReports() if args.entry_video else None
+    Handler = make_fixture_handler(video_data, seen, http_diagnostics, fixture_lock, entry_token, entry_documents)
     def adb(*parts):
         result = subprocess.run(base + list(parts), capture_output=True, timeout=30)
         if result.returncode: raise RuntimeError(result.stderr.decode('utf-8', 'replace'))
@@ -529,6 +1208,8 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     result = {'passed': False, 'checks': checks, 'pane_count': 4, 'serial': args.serial,
               'physical_device': physical_device, 'synthetic_muted_video_samples': {},
+              'functional_checks_passed': False, 'keep_process_requested': args.keep_process,
+              'pid_before': None, 'pid_after': None,
               'fixture_media': {'bytes': len(video_data), 'sha256': hashlib.sha256(video_data).hexdigest()},
               'video_mode': 'sequential' if args.sequential_video else 'simultaneous',
               'simultaneous_video_tested': False,
@@ -538,6 +1219,39 @@ def main():
                         if args.sequential_video else
                         'Local 320x180 synthetic H.264 fixture with simultaneous four-video playback; '
                         'does not establish high-bitrate, DRM, or performance on other devices')}
+    result['entry_video'] = {'requested': args.entry_video, 'handoff_started': False, 'passed': False,
+                             'restoration_attempted': False, 'temporary_keep_process': args.entry_video,
+                             'codec_release_proven_by_this_check': False}
+    entry_before_handoff = None
+    def entry_state(instance=None):
+        with fixture_lock:
+            if instance is not None:
+                return entry_documents.document(instance).get('state', {})
+            return deepcopy(seen.get('/launch', {}))
+    def entry_wait(predicate, message, timeout=15, instance=None):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            state = entry_state(instance)
+            if state and predicate(state):
+                checks.append(message)
+                return state
+            time.sleep(.2)
+        raise AssertionError(message)
+    def entry_play(stage, instance):
+        before = entry_state(instance)
+        click('Play pane /launch')
+        deadline = time.monotonic() + 15
+        sample = None
+        while time.monotonic() < deadline:
+            after = entry_state(instance)
+            sample = entry_progress(before, after)
+            if sample['passed'] and time.monotonic() - after.get('received', 0) < 2:
+                result['entry_video'][stage] = sample
+                checks.append(stage + ' entry video advances media time and explicit frame counter after real click')
+                return after
+            time.sleep(.2)
+        result['entry_video'][stage] = sample
+        raise AssertionError(stage + '_entry_video_time_and_frame_progress_failed')
     def sequential_play(path):
         # Use the same actual native click as the default test, and require
         # measured media progress instead of treating play() as success.
@@ -575,6 +1289,7 @@ def main():
         reverse_added = True
         adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', f'http://127.0.0.1:{port}/launch', 'com.lantern.tvbrowser')
         wait(lambda: '/launch' in seen, 'single page loaded')
+        result['pid_before'] = browser_pid(adb('shell', 'ps', '-A'))
         parent_instance = seen['/launch']['instance']
         click('Open child pane')
         wait(lambda: seen.get('/popup1',{}).get('openerReady') and seen.get('/launch',{}).get('childMessage') == '/popup1', 'main popup retains live window.opener')
@@ -582,8 +1297,29 @@ def main():
         key(82); click('关闭全部弹窗')
         wait(lambda: '网页弹窗 ·' not in ''.join(n.get('text','') for n in ui().iter('node')), 'main popup closes back to parent')
         seen.pop('/popup1', None)
+        if args.entry_video:
+            entry_play('before_handoff', parent_instance)
+            click('Mark entry state')
+            entry_before_handoff = entry_wait(
+                lambda state: state.get('entryMarker') == entry_token and state.get('entryStorage')
+                    and max(state.get('y', 0), state.get('rootY', 0)) >= 100 and not state.get('paused', True),
+                'entry page stores controlled marker and nonzero scroll while video is playing', instance=parent_instance)
+            result['entry_video']['saved_state'] = entry_before_handoff
         key(82); click('全部工具'); click('四窗口浏览')
         wait(lambda: '选窗：' in ''.join(n.get('text','') for n in ui().iter('node')), 'four-window activity opened')
+        if args.entry_video:
+            result['entry_video']['handoff_started'] = True
+            time.sleep(.5)
+            with fixture_lock:
+                quiet = entry_documents.document(entry_before_handoff['instance'])
+            time.sleep(1.2)
+            with fixture_lock:
+                after = entry_documents.document(entry_before_handoff['instance'])
+            quiet_result = entry_document_quiet(quiet, after, entry_before_handoff['instance'], time.monotonic())
+            result['entry_video']['old_document_quiet'] = quiet_result
+            if not quiet_result['passed']:
+                raise AssertionError('old_entry_document_reports_after_four_window_handoff')
+            checks.append('old entry video document stops JS reports after four-window handoff')
         key(82); click('网址 / 搜索')
         submit_address('/0', 0)
         wait(lambda: seen.get('/0', {}).get('ticks', 0) > 2, 'first pane live')
@@ -677,9 +1413,7 @@ def main():
         wait(lambda: seen.get('/popup1',{}).get('openerReady'), 'user popup uses free pane and retains window.opener')
         if seen['/0']['instance'] != identities['/0']: raise AssertionError('popup replaced its opener')
         checks.append('popup preserves opener JS context')
-        key(4)
-        key(4)
-        wait(lambda: any('MainActivity' in line and 'ResumedActivity' in line for line in adb('shell','dumpsys','activity','activities').decode('utf-8','replace').splitlines()), 'returns to single-window browser')
+        result['functional_checks_passed'] = True
         result['passed'] = True
     except Exception as error:
         primary_error = error
@@ -700,6 +1434,87 @@ def main():
         with fixture_lock:
             result['last_fixture_states'] = deepcopy(seen)
         cleanup_errors = []
+        def read_cleanup_states():
+            with fixture_lock:
+                return deepcopy(seen)
+        with fixture_lock:
+            entry_known_before_exit = entry_documents.instances() if entry_documents is not None else set()
+            entry_exit_started = time.monotonic()
+        release = release_four_window(adb, key, ui, read_cleanup_states,
+                                      keep_process=args.keep_process or args.entry_video, expected_pid=result['pid_before'])
+        result['four_window_release'] = release
+        result['pid_after'] = release['pid_after']
+        result['same_process_preserved'] = release['same_process_preserved']
+        if release['passed']:
+            checks.append('normal native exit retires four-window activity and stops owned pane JS reports')
+        else:
+            cleanup_errors.append('four-window normal release failed: '
+                                  + release.get('normal_exit_error', 'unverified_cleanup'))
+        entry_error = None
+        if args.entry_video:
+            entry = result['entry_video']
+            if entry['handoff_started'] and entry_before_handoff is not None and release['passed']:
+                entry['restoration_attempted'] = True
+                entry['known_launch_instances_before_exit'] = sorted(entry_known_before_exit)
+                entry['exit_started'] = entry_exit_started
+                try:
+                    deadline = time.monotonic() + 20
+                    while time.monotonic() < deadline:
+                        with fixture_lock:
+                            documents = entry_documents.snapshot()['documents']
+                        selection = entry_restored_document(entry_before_handoff, documents, entry_known_before_exit,
+                                                            entry_exit_started, time.monotonic(), entry_token)
+                        entry['restored_state'] = selection
+                        if selection['passed']:
+                            break
+                        time.sleep(.2)
+                    else:
+                        raise AssertionError('restored_entry_document_not_unique_with_original_state')
+                    restored_instance = selection['state']['instance']
+                    checks.append('Main restores original entry path persistent marker and nonzero scroll in one new document')
+                    entry_play('after_return_to_main', restored_instance)
+                    with fixture_lock:
+                        documents = entry_documents.snapshot()['documents']
+                    final_selection = entry_restored_document(entry_before_handoff, documents, entry_known_before_exit,
+                                                              entry_exit_started, time.monotonic(), entry_token)
+                    entry['restored_state_after_replay'] = final_selection
+                    if not final_selection['passed'] or final_selection['state']['instance'] != restored_instance:
+                        raise AssertionError('restored_entry_document_changed_or_became_ambiguous_during_replay')
+                    entry['passed'] = bool(entry.get('before_handoff', {}).get('passed')
+                                           and entry.get('old_document_quiet', {}).get('passed')
+                                           and entry['restored_state']['passed']
+                                           and entry['after_return_to_main']['passed'])
+                except Exception as error:
+                    entry['passed'] = False
+                    entry_error = 'entry_video_restoration_or_replay_failed'
+                    entry['error'] = entry_error
+                    entry['error_type'] = type(error).__name__
+                    entry['last_state'] = entry.get('restored_state', {}).get('state', {})
+            else:
+                entry_error = 'entry_video_handoff_or_normal_exit_not_verified'
+                entry['error'] = entry_error
+            # Keep Main alive for restoration verification, then honor the
+            # original final process policy. Never restart to fake recovery.
+            if not args.keep_process and release['normal_exit_verified']:
+                try:
+                    adb('shell', 'am', 'force-stop', 'com.lantern.tvbrowser')
+                    final_pid = browser_pid(adb('shell', 'ps', '-A'))
+                    final_activity = activity_observation(adb('shell', 'dumpsys', 'activity', 'activities'))
+                    stopped = (final_pid is None and final_activity['active_records_readable']
+                               and not final_activity['multiwindow_active'])
+                    entry['default_final_force_stop_verified'] = stopped
+                    result['pid_after'] = final_pid
+                    result['same_process_preserved'] = False
+                    if not stopped:
+                        cleanup_errors.append('entry video final process stop not verified')
+                except Exception:
+                    entry['default_final_force_stop_verified'] = False
+                    cleanup_errors.append('entry video final process stop failed')
+            if not entry['passed']:
+                result['passed'] = False
+                result['functional_checks_passed'] = False
+            with fixture_lock:
+                entry['document_reports'] = entry_documents.snapshot()
         for label, action in [
             ('remove adb reverse', lambda: adb('reverse', '--remove', 'tcp:' + str(port)) if reverse_added else None),
             ('remove UI dump', lambda: adb('shell', 'rm', '-f', '/sdcard/four-pane.xml') if reverse_added else None),
@@ -721,6 +1536,8 @@ def main():
             cleanup_errors.append('write result report: ' + str(error))
         if cleanup_errors and primary_error is None:
             raise RuntimeError('; '.join(cleanup_errors))
+        if entry_error and primary_error is None:
+            raise AssertionError(entry_error)
         if primary_error is None:
             print(json.dumps(result, ensure_ascii=False))
 
