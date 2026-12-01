@@ -744,8 +744,12 @@ def main():
         # mousemove for ACTION_HOVER_MOVE. Measure the app's blue cursor dot.
         from PIL import Image, ImageChops
         # A key injection can finish before the compositor draws the cursor.
-        # Poll real PNGs within a sub-second budget, including adb timeouts.
-        started = time.monotonic(); deadline = started + .85
+        # Wireless ADB screenshot transfer on a physical projector can exceed
+        # the emulator's budget. This bounds read-only observation, not app
+        # input latency; keep all cursor/scroll assertions unchanged.
+        capture_budget = 5.0 if physical_device else .85
+        result['cursor_capture_budget_seconds'] = capture_budget
+        started = time.monotonic(); deadline = started + capture_budget
         attempts, first_png, last_png, point = 0, None, None, None
         error = 'No screenshot for native cursor check'
         while attempts < 6 and time.monotonic() < deadline:

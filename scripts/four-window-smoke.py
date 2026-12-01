@@ -3,6 +3,9 @@
 
 Requires an already installed browser with system networking selected. Uses
 only native UI, remote key events and a page reporting its own state to HTTP.
+The optional --sequential-video mode pauses each of the first three videos
+before leaving its pane. A pass in that mode does not prove simultaneous
+four-video playback; the default mode retains that separate assertion.
 """
 import argparse
 import http.server
@@ -36,6 +39,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--serial', default='emulator-5584')
     p.add_argument('--physical-device', action='store_true', help='Explicitly allow native UI testing on a physical device')
+    p.add_argument('--sequential-video', action='store_true',
+                   help='Test videos one at a time with four live JS panes; does not test simultaneous four-video playback')
     p.add_argument('--output-prefix', default='', help='Safe filename prefix for the result artifact')
     args = p.parse_args()
     physical_device = not args.serial.startswith('emulator-')
@@ -119,7 +124,42 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     result = {'passed': False, 'checks': checks, 'pane_count': 4, 'serial': args.serial,
               'physical_device': physical_device, 'synthetic_muted_video_samples': {},
-              'scope': 'Local 320x180 synthetic H.264 fixture; does not establish high-bitrate, DRM, or performance on other devices'}
+              'video_mode': 'sequential' if args.sequential_video else 'simultaneous',
+              'simultaneous_video_tested': False,
+              'sequential_video_samples': {},
+              'scope': ('Four live JS panes with sequential, one-at-a-time local 320x180 synthetic H.264 playback; '
+                        'does not establish simultaneous four-video playback, high-bitrate, DRM, or performance on other devices'
+                        if args.sequential_video else
+                        'Local 320x180 synthetic H.264 fixture with simultaneous four-video playback; '
+                        'does not establish high-bitrate, DRM, or performance on other devices')}
+    def sequential_play(path):
+        # Use the same actual native click as the default test, and require
+        # measured media progress instead of treating play() as success.
+        identity = seen[path]['instance']
+        before_advance = seen[path]['mediaAdvance']
+        click('Play pane ' + path)
+        wait(lambda: seen[path]['instance'] == identity and not seen[path]['paused']
+             and seen[path]['muted'] and seen[path]['mediaAdvance'] > before_advance + .3,
+             path + ' sequential video advances after gesture')
+        sample = {'instance': identity, 'before': before_advance,
+                  'after_play': seen[path]['mediaAdvance']}
+        result['sequential_video_samples'][path] = sample
+        if path == '/2':
+            return  # Keep the last selected pane playing for later checks.
+        click('Pause pane ' + path)
+        wait(lambda: seen[path]['instance'] == identity and seen[path]['paused'],
+             path + ' sequential video pauses before leaving pane')
+        paused_advance = seen[path]['mediaAdvance']
+        paused_ticks = seen[path]['ticks']
+        time.sleep(1)
+        wait(lambda: seen[path]['ticks'] > paused_ticks,
+             path + ' paused pane sends a fresh JS report')
+        if (seen[path]['instance'] != identity or not seen[path]['paused']
+                or abs(seen[path]['mediaAdvance'] - paused_advance) > .1):
+            raise AssertionError(path + ' sequential video did not retain its paused position')
+        sample['paused_advance'] = paused_advance
+        sample['after_pause'] = seen[path]['mediaAdvance']
+        checks.append(path + ' sequential pause retains media position before leaving pane')
     primary_error = None
     reverse_added = False
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -141,21 +181,37 @@ def main():
         key(82); click('网址 / 搜索')
         submit_address('/0', 0)
         wait(lambda: seen.get('/0', {}).get('ticks', 0) > 2, 'first pane live')
-        click('Play pane /0'); wait(lambda: seen['/0']['mediaTime'] > .2 and not seen['/0']['paused'], 'pane /0 video plays after gesture'); key(4)
+        if args.sequential_video:
+            sequential_play('/0')
+        else:
+            click('Play pane /0'); wait(lambda: seen['/0']['mediaTime'] > .2 and not seen['/0']['paused'], 'pane /0 video plays after gesture')
+        key(4)
         # Selection starts top-left. Populate the remaining three panes with D-pad.
         for path, direction in [('/1',22),('/3',20),('/2',21)]:
             key(direction); key(23)
             submit_address(path, int(path[1:]))
             wait(lambda path=path: path in seen, path + ' loaded independently')
-            click('Play pane ' + path)
-            wait(lambda path=path: seen[path]['mediaTime'] > .2 and not seen[path]['paused'], path + ' video plays after gesture')
+            if args.sequential_video:
+                sequential_play(path)
+            else:
+                click('Play pane ' + path)
+                wait(lambda path=path: seen[path]['mediaTime'] > .2 and not seen[path]['paused'], path + ' video plays after gesture')
             key(4)
         identities = {path: seen[path]['instance'] for path in ['/0','/1','/2','/3']}
         before = {path: seen[path]['ticks'] for path in identities}
         time.sleep(1)
         wait(lambda: all(seen[path]['instance'] == identities[path] and seen[path]['ticks'] > before[path] for path in identities), 'all four live JS contexts retained')
         video_before = {path: seen[path]['mediaAdvance'] for path in identities}
-        wait(lambda: all(not seen[path]['paused'] and seen[path]['muted'] and seen[path]['mediaAdvance'] > video_before[path] + .5 for path in identities), 'four muted synthetic videos advance independently', timeout=20)
+        if args.sequential_video:
+            wait(lambda: seen['/2']['instance'] == identities['/2'] and not seen['/2']['paused']
+                 and seen['/2']['muted'] and seen['/2']['mediaAdvance'] > video_before['/2'] + .5
+                 and all(seen[path]['instance'] == identities[path] and seen[path]['paused']
+                         and abs(seen[path]['mediaAdvance'] - result['sequential_video_samples'][path]['paused_advance']) <= .1
+                         for path in ['/0', '/1', '/3']),
+                 'sequential mode retains three paused videos while selected video advances', timeout=20)
+        else:
+            result['simultaneous_video_tested'] = True
+            wait(lambda: all(not seen[path]['paused'] and seen[path]['muted'] and seen[path]['mediaAdvance'] > video_before[path] + .5 for path in identities), 'four muted synthetic videos advance independently', timeout=20)
         video_samples = {path: {'before': video_before[path], 'after': seen[path]['mediaAdvance'], 'currentTime': seen[path]['mediaTime']} for path in identities}
         result['synthetic_muted_video_samples'] = video_samples
         key(23); click('Pause pane /2')
@@ -200,7 +256,17 @@ def main():
         checks.append('closed pane stops JS; other panes remain live')
         if not all(time.monotonic()-seen[path]['received'] < 2 for path in ['/0','/1','/3']): raise AssertionError('closing one pane stopped another')
         remaining_before = {path: seen[path]['mediaAdvance'] for path in ['/0','/1','/3']}
-        wait(lambda: all(not seen[path]['paused'] and seen[path]['mediaAdvance'] > remaining_before[path] + .3 for path in remaining_before), 'closing one video preserves three playing videos')
+        if args.sequential_video:
+            remaining_ticks = {path: seen[path]['ticks'] for path in remaining_before}
+            time.sleep(1)
+            wait(lambda: all(seen[path]['instance'] == identities[path]
+                             and seen[path]['ticks'] > remaining_ticks[path]
+                             and seen[path]['paused']
+                             and abs(seen[path]['mediaAdvance'] - remaining_before[path]) <= .1
+                             for path in remaining_before),
+                 'sequential mode closing one pane preserves three live JS contexts and paused videos')
+        else:
+            wait(lambda: all(not seen[path]['paused'] and seen[path]['mediaAdvance'] > remaining_before[path] + .3 for path in remaining_before), 'closing one video preserves three playing videos')
         key(19); key(23); click('Open child pane')
         wait(lambda: seen.get('/popup1',{}).get('openerReady'), 'user popup uses free pane and retains window.opener')
         if seen['/0']['instance'] != identities['/0']: raise AssertionError('popup replaced its opener')

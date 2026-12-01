@@ -6,6 +6,7 @@ No URL, token, raw intent, UI hierarchy, subprocess output, or traceback is prin
 This tool never edits client databases and never assumes a handoff selects a profile.
 """
 import argparse
+import base64
 import json
 from pathlib import Path
 import re
@@ -149,7 +150,11 @@ def edit_fields(root):
         raise SafeError('manager_import_expected_two_fields')
     return fields
 
-def safe_input_url(source):
+def safe_input_url(source, text_input='android'):
+    if text_input == 'accessibility':
+        return source
+    if text_input != 'android':
+        raise SafeError('unsupported_text_input_method')
     # Android `input text` expands `%s` to a space. Reject it (including case
     # variants) rather than risk changing the subscription while injecting it.
     if (not source.isascii() or re.search(r'[^!-~]', source) or
@@ -157,15 +162,28 @@ def safe_input_url(source):
         raise SafeError('manager_url_not_safely_representable_by_android_input')
     return source
 
-def manager_import(serial, source, index):
-    source = safe_input_url(source)
+def manager_import(serial, source, index, text_input='android'):
+    source = safe_input_url(source, text_input)
     name = 'Private-Subscription-' + str(index)
     remote(serial, ['am', 'start', '-W', '-n', MANAGER + '/.ProxyActivity'])
     check_foreground(serial, MANAGER)
-    root = ui(serial)
-    x, y = click_target(root, '\u6dfb\u52a0\u8ba2\u9605 URL')
-    command(serial, 'shell', 'input', 'tap', str(x), str(y))
-    time.sleep(.25)
+    # The projector sometimes reports the resumed activity before Android has
+    # laid out its controls. Poll the exact label instead of guessing a
+    # coordinate or clicking through an incomplete hierarchy.
+    root = None
+    for _ in range(6):
+        check_foreground(serial, MANAGER)
+        candidate = ui(serial)
+        try:
+            x, y = click_target(candidate, '\u6dfb\u52a0\u8ba2\u9605 URL')
+            root = candidate
+            break
+        except SafeError:
+            time.sleep(.2)
+    if root is None:
+        raise SafeError('manager_add_subscription_button_not_verified')
+    tap_checked(serial, x, y, MANAGER)
+    time.sleep(.35)
 
     root = ui(serial)
     if '\u6dfb\u52a0\u8ba2\u9605' not in ui_text(root):
@@ -174,17 +192,37 @@ def manager_import(serial, source, index):
     if any(field['text'] for field in fields):
         raise SafeError('manager_import_fields_not_empty')
 
+    if text_input == 'accessibility':
+        # The separately installed, self-targeted QA helper sets real native
+        # EditText values with ACTION_SET_TEXT, bypassing IME transliteration.
+        # Encoded private input still travels only over adb shell stdin.
+        parts = ['am', 'instrument', '-w', '-r', '-e', 'exact_input_ack', 'true',
+                 '-e', 'name64', base64.b64encode(name.encode('utf-8')).decode('ascii'),
+                 '-e', 'source64', base64.b64encode(source.encode('utf-8')).decode('ascii'),
+                 'com.lantern.tvproxy.inputqa/.TextInputInstrumentation']
+        script = ' '.join(shlex.quote(part) for part in parts) + '\nexit\n'
+        output = command(serial, 'shell', stdin=script.encode('utf-8'), timeout=40)
+        if b'exact_fields_verified=true' not in output or b'INSTRUMENTATION_CODE: -1' not in output:
+            raise SafeError('accessibility_input_not_verified')
+        root = ui(serial)
+        fields = edit_fields(root)
+        if fields[0]['text'] != name or fields[1]['text'] != source:
+            raise SafeError('manager_import_url_exact_match_failed')
+        x, y = click_target(root, '\u5bfc\u5165')
+        tap_checked(serial, x, y, MANAGER)
+        return
+
     # Use a generated ASCII name. The URL itself is passed through a quoted
     # stdin shell command, never placed in the host adb process arguments.
     x, y = fields[0]['center']
-    command(serial, 'shell', 'input', 'tap', str(x), str(y))
+    tap_checked(serial, x, y, MANAGER)
     remote(serial, ['input', 'text', name])
     fields = edit_fields(ui(serial))
     if fields[0]['text'] != name or fields[1]['text']:
         raise SafeError('manager_import_name_entry_not_verified')
 
     x, y = fields[1]['center']
-    command(serial, 'shell', 'input', 'tap', str(x), str(y))
+    tap_checked(serial, x, y, MANAGER)
     remote(serial, ['input', 'text', source])
     root = ui(serial)
     fields = edit_fields(root)
@@ -192,14 +230,18 @@ def manager_import(serial, source, index):
         raise SafeError('manager_import_url_exact_match_failed')
     x, y = click_target(root, '\u5bfc\u5165')
     # Recheck app foreground immediately before the state-changing click.
-    check_foreground(serial, MANAGER)
-    command(serial, 'shell', 'input', 'tap', str(x), str(y))
+    tap_checked(serial, x, y, MANAGER)
 
 def check_foreground(serial, expected=None):
     package = foreground(serial)
     if package not in PACKAGES or (expected and package != expected):
         raise SafeError('unexpected_foreground_no_click_performed')
     return package
+
+
+def tap_checked(serial, x, y, expected):
+    check_foreground(serial, expected)
+    command(serial, 'shell', 'input', 'tap', str(x), str(y))
 
 
 def self_test():
@@ -212,6 +254,15 @@ def self_test():
         pass
     else:
         raise SafeError('self_test_android_percent_s_rejection_failed')
+    unicode_url = 'https://example.invalid/订阅?x=a%2Bb'
+    if safe_input_url(unicode_url, 'accessibility') != unicode_url:
+        raise SafeError('self_test_accessibility_input_changed_url')
+    try:
+        safe_input_url(unicode_url)
+    except SafeError:
+        pass
+    else:
+        raise SafeError('self_test_android_unicode_rejection_failed')
     field_tree = ET.fromstring('<hierarchy><node class="android.widget.EditText" text="Private-Subscription-1" enabled="true" bounds="[0,10][300,60]"/><node class="android.widget.EditText" text="https://example.invalid/a%2Bb?x=a+b" enabled="true" bounds="[0,60][300,120]"/></hierarchy>')
     fields = edit_fields(field_tree)
     if fields[0]['text'] != 'Private-Subscription-1' or fields[1]['text'] != 'https://example.invalid/a%2Bb?x=a+b':
@@ -239,7 +290,7 @@ def self_test():
     try:
         click_target(tree, 'Absent')
     except SafeError:
-        return {'result': 'PASS', 'checks': 9, 'device_commands_executed': 0}
+        return {'result': 'PASS', 'checks': 11, 'device_commands_executed': 0}
     raise SafeError('self_test_ui_missing_label_failed')
 
 
@@ -249,6 +300,8 @@ def main():
     parser.add_argument('--subscriptions', type=Path, default=PRIVATE / 'subscriptions.json')
     parser.add_argument('--subscription', type=int, default=1, help='One-based entry index; source URLs are never command-line arguments')
     parser.add_argument('--serial', help='Explicit adb serial; omitted in offline preview')
+    parser.add_argument('--text-input', choices=('android', 'accessibility'), default='android',
+                        help='Explicitly opt in to the separately installed temporary accessibility QA helper')
     parser.add_argument('--execute', action='store_true', help='Opt in to device commands for this one action')
     parser.add_argument('--label', help='Exact visible UI label; no automatic guesses or coordinate fallbacks')
     parser.add_argument('--keys', help='Comma-separated UP,DOWN,LEFT,RIGHT,CENTER,BACK,MENU')
@@ -277,7 +330,7 @@ def main():
         raise SafeError('explicit_serial_and_local_adb_required')
     source = records[args.subscription - 1]['url']
     if args.action == 'manager-import':
-        manager_import(args.serial, source, args.subscription)
+        manager_import(args.serial, source, args.subscription, args.text_input)
         result.update(result='MANAGER_IMPORT_REQUEST_SENT', manager_url_verified=True,
                       manager_import_verified=False,
                       next_step='check_manager_profile_saved_and_selected')
@@ -294,14 +347,14 @@ def main():
         if not args.label:
             raise SafeError('exact_confirmation_label_required')
         x, y = click_target(root, args.label)
-        command(args.serial, 'shell', 'input', 'tap', str(x), str(y))
+        tap_checked(args.serial, x, y, CLIENT)
         result.update(result='CONFIRMATION_CLICKED', next_step='wait_for_import_and_verify_target_profile')
     elif args.action == 'tap':
-        check_foreground(args.serial)
+        expected_package = check_foreground(args.serial)
         if not args.label:
             raise SafeError('exact_ui_label_required')
         x, y = click_target(ui(args.serial), args.label)
-        command(args.serial, 'shell', 'input', 'tap', str(x), str(y))
+        tap_checked(args.serial, x, y, expected_package)
         result.update(result='UI_CLICKED', next_step='verify_observed_result_in_client')
     elif args.action == 'keys':
         sequence = (args.keys or '').split(',')

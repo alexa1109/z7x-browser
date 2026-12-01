@@ -1,5 +1,53 @@
 # 自动化测试
 
+<a id="physical-retest-20261201"></a>
+## 2026-12-01 · 分项验收证据：PARTIAL_WITH_KNOWN_FAILURE
+
+宿主基础数字检查共 **621 项 PASS**：UrlUtils 56、BrowserTabs 16、HomeShortcuts 44、GoogleBookmarkSync 5、BrowserStore 435、ProxyProfileStore 36、SubscriptionLink 29。PhoneRemoteServer 协议独立 PASS；私有订阅工具离线自测 11 项、遥控导航工具主机自测 9 项分别 PASS，不计入 621。下方各日期段中的历史 619 项仍对应当时运行，不追溯改写。
+
+临时 QA 工具模拟器输入 10 项与调度快照 6 项分别 PASS。输入使用合成地址并取消，验证精确读回、错误界面拒绝及卸载；快照验证确认参数、只读字段和持久化的 6 小时周期网络任务，没有触发任务或证明实际下载成功。工具边界、哈希算法和 Android 9 目标进程重启注意事项见 [QA 工具说明](../tests/android-proxy-input/README.md)。
+
+本轮已读回的投影仪原始报告如下；文件位于忽略目录，公开交接仅列校验值，不附设备日志或私有订阅。
+
+| 报告 | 原始终态及范围 | SHA-256 |
+| --- | --- | --- |
+| `build/device-checks/final-20261201-remote-navigation-result.json` | FAIL；6 项已完成检查；原生光标截图观测超时；`original_mode_restored=true` | `9c0a0f15ffa8e2395cd6231e7d6e20ebc38ab1d0a8d2ad18d0c32c981dbc2aad` |
+| `build/device-checks/final-20261201-pointer-r2-remote-navigation-result.json` | 独立光标专项 8 项 PASS；`original_mode_restored=true`；截图观测预算 5 秒 | `6337ef8be80ba0cca2e4da038676388a54ad214eea3f0dca21bbe9cb22b0eed5` |
+| `build/device-checks/final-20261201-navigation-r2-remote-navigation-result.json` | 独立导航专项 15 项 PASS；`original_mode_restored=true`；浏览器崩溃记录前后 0 / 0；无 `cleanup_errors` 字段 | `cd14b6a448defd9ba51d73d41b1ee4b11d8c762b624a359b8c51cec3dd1e8c19` |
+| `build/device-checks/final-20261201-installed-hashes.json` | 已安装浏览器与管理器分别匹配 `dist` 对应 APK，两项 `installed_matches_dist=true` | `119e5651892fcb19bc7bf31ba669d20063cab438fe15e6390f0dafe363345e82` |
+| `build/device-checks/final-20261201-four-window-result.json` | 完整套件 FAIL（`passed=false`）；失败前 11 项检查通过；四个页面均装入，第四路媒体未推进 | `aeb6476150652d374cead75dbe21caba698bbae0a5ed17db9168f2955d2522ba` |
+| `build/device-checks/final-20261201-flclash-settings.json` | 删除前历史：设置报告 PASS；当时三条均开启，间隔 360 分钟，保存后重开确认 | `77fc28e135cd77e192b172891aff3d34758be980ad1ecc07e67780dc95d2da1a` |
+| `build/device-checks/final-20261201-flclash-sync.json` | 删除前历史：仅索引 1、3 年龄标签由“1 小时前”变“刚刚”，索引 2 仍“3 天前” | `00a91c3556ba1842bbd6acd8d2d3bb1a099ad76802832ba9ca35bc352b93be25` |
+| `build/device-checks/final-20261201-network-probes.json` | 删除前历史：公共诊断端点 204；索引 1、3 为 HTTP 200；索引 2 VPN/TLS 及底层 Wi-Fi/DNS 探测失败 | `fee3184a83f95fb3bb055a99df2b81ef50fe3c822ecaf5ba174fd12df71990da` |
+| `build/device-checks/final-20261201-manager-job.json` | 删除前历史：强制任务接受并从 active/ready 变 waiting；存在成功及错误时间变化，不能判全部成功 | `1694a6867447993cace24eaf75efdd71de4eaa2ada51c53f685dbf04fefdce56` |
+| `build/device-checks/final-20261201-removed-subscription2.json` | 旧项在 FlClash 与管理器均来源精确核对后删除；另两张远程卡片保留 | `399e62cbaf12a5528d6f5c12f9ae085437696e5c8b3c4cc5e43d43cdf1452029` |
+| `build/device-checks/final-20261201-retained-subscriptions.json` | 删除并新增后：三条远程来源精确、自动更新开启 / 360 分钟重开一致；FlClash 均“刚刚”；管理器手动更新 3 成功 / 0 失败 | `4a5b4dbb2152721fd6fb2c91e5e0bd7e0649c1e4b577e16873dc844eeaf4a3f3` |
+| `build/device-checks/final-20261201-retained-job.json` | 独立强制任务返回 waiting；成功时间前进、错误时间未变；持久化 6 小时周期、网络类型 1 | `03e28c8be911de825a8bcdb0bde1527bba949cca9442659a65f6f06efd56826e` |
+| `build/device-checks/final-20261201-retained-network.json` | 保留三源均 `http_response` / HTTP 200；公共诊断端点 204 | `5c925db9722968eee9d45f1ceb440bec027d99d580b1dbd8aad79da12ba40d12` |
+| `build/device-checks/final-20261201-host-final.json` | 收尾重跑 PASS：621 数字项 + 独立协议、私有工具 11、导航自测 9、30 份 Python 无写入语法检查及 diff 检查 | `dbf6846d430df7a527ce35b0b3a729ac96cfa4678352db16dd1513eed0ec6d8a` |
+| `build/device-checks/final-20261201-sequential-r1-four-window-result.json` | 独立逐路模式 FAIL（`passed=false`）；失败前 5 项检查通过；第一路媒体未推进 | `0df8b52d839260af82f414ed022a5595eb08900a931ac47929bd6f431ad5baac` |
+| `build/device-checks/final-20261201-sequential-cold-r2-four-window-result.json` | 进程清理后独立冷启动逐路模式仍 FAIL（`passed=false`）；前 5 项通过后首路零进度 | `012909a69c1639a7694a90ad5502edd0b0e056b25bd6ababc56065b8c160b989` |
+| `build/device-checks/final-20261201-public-browser.json` | 公开 HTTPS 示例页真实正文文本及主 agent 图像审阅确认；浏览器前台、无可见证书警告 | `cc0a258b31902fc557357e5102b5c319d7f435664cf3b2197c5c6c2948f759ab` |
+| `build/device-checks/final-20261201-device-cleanup.json` | QA 卸载且包不存在、已知自有测试文件不存在、三项生产应用保留，全部确认 true | `230cbf76351ed438594d899a2e51fcb217a042b73bf2ca7791a9ceaffbc1c797` |
+
+已安装浏览器 `Z7X-Browser-v1.3.4.apk` 的 SHA-256 为 `19cf7db979c9a032d71d766c6beaf6d12e2ddf0b0ac197f2aa8d9873b2eff0f5`；管理器 `Lantern-Proxy-TV-v1.3.1.apk` 为 `84c86a807e13387205a1f4230a6402648a056ca746946a56377b7089d0ad2416`。以上身份核对仅确认测试产物一致，不代替功能验收。导航重跑报告没有 `cleanup_errors` 字段，不能据缺失字段推定清理错误为零。
+
+完整四窗口报告的 11 项已通过检查覆盖单页加载、父弹窗通信及返回、进入四窗口、首窗口存活，以及 `/0`、`/1`、`/3` 先后加载和播放、`/2` 独立加载。测试使用本地 320×180 静音合成 H.264；末次 `/2` 为 `mediaTime=0`、`mediaAdvance=0`、`readyState=1`、`paused=false`，同时 `/3` 已转为 `paused=true`。未形成四路同时播放 PASS，也不能凭此归因为硬件解码限制。原报告无 `result` 字段，以上 FAIL 是对 `passed=false` 的表述；后续逐路播放或其他交互补测须作为独立范围记录，不能覆盖本次失败。
+
+独立逐路模式 `sequential-r1` 也保留 FAIL：原报告 `passed=false`，前 5 项通过后首路 `/0` 为 `mediaTime=0`、`mediaAdvance=0`、`readyState=1`、`paused=false`，未观察到媒体推进。清理浏览器进程后，独立 `sequential-cold-r2` 同样 `passed=false`，前 5 项通过后首路媒体时间及推进仍为 0、`readyState=1`、`paused=false`。冷启动复现而根因仍未定，两轮逐路及原完整套件的失败均保留，停止重复视频复跑，不归因硬件解码。
+
+删除前四份订阅/调度报告保留各自范围：设置报告确认历史索引 1、2、3 的来源精确匹配，均开启自动更新、360 分钟，保存后重开仍一致；“我的订阅”精确对应历史索引 2。同步只观察到索引 1、3 的更新时间标签前进，索引 2 未变。网络探测要求实际 `http_response` 和 HTTP 状态；索引 2 的 VPN 路径报告 `SSLHandshakeException` 且连接关闭，底层 Wi-Fi 报告 `UnknownHostException/GaiException`，没有把 instrumentation 结束当作联网成功。HTTP 200 也不单独证明配置有效、节点可用或浏览器访问。
+
+管理器首次任务前后均为已注册、持久化、周期 21,600,000 毫秒、网络类型 1；确认快照均有效。成功历史计数 1→2，错误计数 1→1，最新成功与错误时间均改变；YAML 数量 4→4，集合聚合哈希不变。只能记录任务被接受并结束以及这些聚合变化，不按单条归因或宣布全部成功；不公开历史时间戳及私有内容哈希。用户随后要求删除历史索引 2；此处三条是删除前历史，与后续复验分别记录。
+
+删除及新增后的报告确认旧项在两应用均已精确核对并删除；远程保留项为历史标识 1、3、4，新增项在管理器保存且来源精确。FlClash 总卡片数为 4（含本地项），旧项不存在；三条远程项来源精确、自动更新开启且重开仍为 360 分钟，更新后各唯一卡片均显示“刚刚”，指定配置通过精确卡片选中。管理器本轮手动更新尝试 3、成功 3、失败 0。三源设备探测均为 HTTP 200、公共端点 204；不扩展为节点全可用或浏览器渲染通过。历史标识不可直接当作当前列表位置。
+
+删除新增后的独立管理器强制作业被接受，active/ready→waiting；前后任务均持久化、周期 21,600,000 毫秒、网络类型 1，快照有效。成功时间前进、错误时间未变，历史成功计数 3→3、错误计数 1→1；YAML 数量 4→4，集合哈希未变。未清除历史错误，不据聚合统计声称逐条作业结果。未完整等待 6 小时自然触发，也未证明 FlClash 进程被终止或强停后仍可定时刷新；后台限制及恢复运行后的更新须继续按客户端实际状态检查。
+
+公开 HTTPS 示例页报告确认浏览器前台、两项页面文本及主 agent 图像审阅为 true，可见证书警告为 false；这是该页面的渲染验证，不代表所有目标站点或真实账号。设备清理报告的 QA 卸载成功、QA 包不存在、已知测试文件不存在、生产应用保留均为 true，范围限已知自有测试文件。
+
+本轮分项验收记录以 **PARTIAL_WITH_KNOWN_FAILURE** 收尾。原导航失败后的改动限于截图观测预算：物理设备从 0.85 秒调为 5 秒，模拟器仍为 0.85 秒；输入动作与光标/滚动断言不变，不是应用输入性能指标。原导航 FAIL、两轮逐路 FAIL 及完整四路 FAIL 均保留。源码包重打包及实际发布、下载、最终交付清理状态由外部收据另行确认；不宣称全面实机、真实账号、DRM、所有节点或长时间稳定 PASS。
+
 <a id="popupfocus19cf-20261130"></a>
 ## 1.3.4 候选19cf7db9（2026-11-30）：完整证据快照
 
@@ -399,7 +447,7 @@ HomeShortcuts: 44 checks passed
 GoogleBookmarkSync: 5 checks passed
 PhoneRemoteServerProtocolTest PASS: HTTP, pairing, auth, origin, bounds, callback, rate limit, close
 BrowserStore: 435 checks passed
-ProxyProfileStore: 34 checks passed
+ProxyProfileStore: 36 checks passed
 SubscriptionLink: 29 checks passed
 ```
 
@@ -413,11 +461,11 @@ SubscriptionLink: 29 checks passed
 - `BrowserStoreTest`：收藏新增/更新/删除、标题长度、历史保留上限、收藏满额不淘汰、合并超额时不写入、一次完整合并写入、重复项、备份往返、损坏数据原文及恢复副本保留、不兼容数据版本只读、并发新增与导入不丢失数据。
 - `ProxyProfileStoreTest`：跨实例持久化、配置名称和订阅地址修改、索引备份与损坏恢复、孤立 YAML 找回、无索引时的恢复，以及无法恢复时保留并拒绝覆盖损坏索引。
 - `SubscriptionLinkTest`：HTTP/HTTPS 和 Clash 深链规范化，token、加号和百分号编码保留，IPv6、错误地址及不含私有地址的错误消息；Clash 配置基本结构、HTML 和错误 JSON 响应拦截。
-- `PhoneRemoteServerProtocolTest`：实际本机 HTTP 请求、配对与认证、Origin、参数边界、回调结果、速率限制和服务关闭；单独输出 PASS，不把它强行计入原有 619 项数字。
+- `PhoneRemoteServerProtocolTest`：实际本机 HTTP 请求、配对与认证、Origin、参数边界、回调结果、速率限制和服务关闭；单独输出 PASS，不把它强行计入 621 项数字检查。
 
 这些检查在 JVM 中执行，使用 `tests/store-stubs` 下的最小 Android `Context` / `SharedPreferences` 替身。替身不在 `app/src`，不进入 APK；生产应用仍使用 Android 系统 `SharedPreferences` 和 `org.json`。测试输出位于忽略提交的 `build/host-tests`。
 
-以上数字检查合计 619 项，另有 PhoneRemoteServer 协议检查。宿主机测试不验证 WebView 绘制、遥控器按键路由、软键盘、视频、真实代理网络或特定固件。设备与模拟器验证见 `QA.md`。
+以上数字检查合计 621 项，另有 PhoneRemoteServer 协议检查。宿主机测试不验证 WebView 绘制、遥控器按键路由、软键盘、视频、真实代理网络或特定固件。设备与模拟器验证见 `QA.md`。
 
 ## 网页与设备回归
 
