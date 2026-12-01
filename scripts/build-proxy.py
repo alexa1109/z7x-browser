@@ -14,7 +14,7 @@ def zdir(out,folder):
   for f in sorted(folder.rglob('*')):
    if f.is_file(): z.write(f,f.relative_to(folder).as_posix())
 def main():
- p=argparse.ArgumentParser(); p.add_argument('--version',default='1.2.2'); p.add_argument('--version-code',type=int,default=9); args=p.parse_args()
+ p=argparse.ArgumentParser(); p.add_argument('--version',default='1.3.1'); p.add_argument('--version-code',type=int,default=12); args=p.parse_args()
  if B.exists(): shutil.rmtree(B)
  for p in (B,B/'gen',B/'classes',B/'dex',D): p.mkdir(parents=True,exist_ok=True)
  rz=B/'res.zip'; run([BT/'aapt2.exe','compile','--dir',ROOT/'proxy/src/main/res','-o',rz]); ra=B/'res.apk'

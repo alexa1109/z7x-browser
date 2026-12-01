@@ -35,16 +35,23 @@ $sources = @(
     'tests\store-stubs\android\content\Context.java',
     'tests\store-stubs\android\content\SharedPreferences.java',
     'tests\store-stubs\android\os\Bundle.java',
+    'tests\store-stubs\android\os\Handler.java',
+    'tests\store-stubs\android\os\Looper.java',
     'app\src\main\java\com\lantern\tvbrowser\UrlUtils.java',
     'app\src\main\java\com\lantern\tvbrowser\BrowserTabs.java',
     'app\src\main\java\com\lantern\tvbrowser\HomeShortcuts.java',
     'app\src\main\java\com\lantern\tvbrowser\BrowserStore.java',
     'app\src\main\java\com\lantern\tvbrowser\GoogleBookmarkSync.java',
+    'app\src\main\java\com\lantern\tvbrowser\PhoneRemoteServer.java',
     'proxy\src\main\java\com\lantern\tvproxy\ProxyProfileStore.java',
+    'proxy\src\main\java\com\lantern\tvproxy\SubscriptionLink.java',
+    'proxy\src\main\java\com\lantern\tvproxy\ClashConfig.java',
+    'tests\SubscriptionLinkTest.java',
     'tests\UrlUtilsTest.java',
     'tests\BrowserTabsTest.java',
     'tests\HomeShortcutsTest.java',
     'tests\GoogleBookmarkSyncTest.java',
+    'tests\PhoneRemoteServerProtocolTest.java',
     'tests\BrowserStoreTest.java',
     'tests\ProxyProfileStoreTest.java'
 ) | ForEach-Object { Join-Path $projectRoot $_ }
@@ -53,7 +60,7 @@ $compileArguments = @('-encoding', 'UTF-8', '--release', '8', '-Xlint:-options',
 if ($LASTEXITCODE -ne 0) { throw "Host-test compilation failed with exit code $LASTEXITCODE" }
 
 $classPath = $outputPath + [System.IO.Path]::PathSeparator + $jsonJar
-foreach ($test in @('UrlUtilsTest', 'com.lantern.tvbrowser.BrowserTabsTest', 'com.lantern.tvbrowser.HomeShortcutsTest', 'com.lantern.tvbrowser.GoogleBookmarkSyncTest', 'BrowserStoreTest', 'com.lantern.tvproxy.ProxyProfileStoreTest')) {
+foreach ($test in @('UrlUtilsTest', 'com.lantern.tvbrowser.BrowserTabsTest', 'com.lantern.tvbrowser.HomeShortcutsTest', 'com.lantern.tvbrowser.GoogleBookmarkSyncTest', 'com.lantern.tvbrowser.PhoneRemoteServerProtocolTest', 'BrowserStoreTest', 'com.lantern.tvproxy.ProxyProfileStoreTest', 'com.lantern.tvproxy.SubscriptionLinkTest')) {
     & $java '-cp' $classPath $test
     if ($LASTEXITCODE -ne 0) { throw "$test failed with exit code $LASTEXITCODE" }
 }

@@ -50,6 +50,35 @@ public final class ProxyProfileStore {
         return new File(root, profile.id + ".yaml");
     }
 
+    /** Replace one downloaded profile atomically, keeping the previous bytes on failure. */
+    public void replaceConfig(Profile profile, byte[] data) throws Exception {
+        if (profile == null || profile.id == null || !profile.id.matches("[a-f0-9]{16}")) {
+            throw new IOException("配置标识格式无效");
+        }
+        if (data == null || data.length == 0) throw new IOException("配置内容为空");
+        ensureRoot();
+        File current = configFile(profile);
+        if (!current.isFile()) throw new IOException("配置已不存在");
+        File temporary = new File(root, profile.id + ".yaml.update");
+        File backup = new File(root, profile.id + ".yaml.update.bak");
+        boolean replaced = false;
+        try {
+            if (temporary.exists() && !temporary.delete()) throw new IOException("无法清理配置临时文件");
+            write(temporary, data);
+            if (backup.exists() && !backup.delete()) throw new IOException("无法清理配置备份");
+            if (!current.renameTo(backup)) throw new IOException("无法备份原配置");
+            if (!temporary.renameTo(current)) {
+                backup.renameTo(current);
+                throw new IOException("无法替换配置");
+            }
+            replaced = true;
+        } finally {
+            if (!replaced && !current.exists() && backup.exists()) backup.renameTo(current);
+            temporary.delete();
+            if (replaced) backup.delete();
+        }
+    }
+
     public LoadResult load() throws Exception {
         ensureRoot();
         File index = indexFile();

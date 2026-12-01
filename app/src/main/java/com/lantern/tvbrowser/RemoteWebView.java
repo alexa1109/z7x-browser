@@ -3,8 +3,11 @@ package com.lantern.tvbrowser;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -12,6 +15,10 @@ import android.util.AttributeSet;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.FrameLayout;
 import android.webkit.WebView;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -46,6 +53,10 @@ public final class RemoteWebView extends WebView {
     private boolean tvFocusVisible;
     private float tvLeft, tvTop, tvRight, tvBottom;
     private final Paint tvOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tvHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TvWebControls nativeControls;
+    private int pageGeneration;
+    private int pageScrollRequest;
     private boolean cursorInitialized;
     private boolean centerDown;
     private boolean longPressTriggered;
@@ -59,16 +70,121 @@ public final class RemoteWebView extends WebView {
     private long lastActivityAt;
     private int pendingScrollX, pendingScrollY;
     private boolean scrollRequestInFlight, pendingScrollForce;
+    // A normal sibling View owns this drawable. WebView content scrolling must
+    // never participate in its canvas, and later popup/home siblings cover it.
+    private NavigationOverlayHost navigationOverlayHost;
+    private int navigationOverlayGeneration;
+    private boolean navigationOverlayAttachPosted;
+    private final Drawable navigationOverlay = new Drawable() {
+        @Override public void draw(Canvas canvas) {
+            NavigationOverlayHost host = navigationOverlayHost;
+            if (host == null || !isAttachedToWindow() || !isShown()
+                    || host.getParent() != getParent() || getWidth() <= 0 || getHeight() <= 0) return;
+            int saved = canvas.save();
+            try {
+                if (canvas.clipRect(0, 0, getWidth(), getHeight())) drawNavigationOverlay(canvas);
+            } finally {
+                canvas.restoreToCount(saved);
+            }
+        }
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(ColorFilter filter) { }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    };
+
+    private final class NavigationOverlayHost extends View {
+        NavigationOverlayHost() {
+            super(RemoteWebView.this.getContext());
+            setFocusable(false);
+            setFocusableInTouchMode(false);
+            setClickable(false);
+            setLongClickable(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            setMeasuredDimension(RemoteWebView.this.getMeasuredWidth(), RemoteWebView.this.getMeasuredHeight());
+        }
+
+        @Override public void layout(int left, int top, int right, int bottom) {
+            // Reuse actual sibling bounds, including parent padding and popup
+            // caption margins exactly once. FrameLayout gravity is irrelevant.
+            if (getParent() != null && getParent() == RemoteWebView.this.getParent()) {
+                super.layout(RemoteWebView.this.getLeft(), RemoteWebView.this.getTop(),
+                        RemoteWebView.this.getRight(), RemoteWebView.this.getBottom());
+            } else {
+                super.layout(0, 0, 0, 0);
+            }
+        }
+    }
+
+    private void scheduleNavigationOverlayHost() {
+        if (inputHandler == null || navigationOverlayAttachPosted || !isAttachedToWindow()) return;
+        final int generation = navigationOverlayGeneration;
+        navigationOverlayAttachPosted = true;
+        inputHandler.post(() -> {
+            if (generation != navigationOverlayGeneration) return;
+            navigationOverlayAttachPosted = false;
+            if (!isAttachedToWindow() || !(getParent() instanceof FrameLayout)) return;
+            FrameLayout parent = (FrameLayout) getParent();
+            NavigationOverlayHost host = navigationOverlayHost;
+            if (host == null) {
+                int ownerIndex = parent.indexOfChild(RemoteWebView.this);
+                if (ownerIndex < 0) return;
+                host = new NavigationOverlayHost();
+                host.setVisibility(getVisibility());
+                navigationOverlayHost = host;
+                // Run on the UI queue, outside parent attach/layout iteration.
+                parent.addView(host, ownerIndex + 1, new FrameLayout.LayoutParams(0, 0));
+                host.layout(0, 0, 0, 0);
+                host.getOverlay().add(navigationOverlay);
+            }
+            syncNavigationOverlayGeometry();
+        });
+    }
+
+    private void syncNavigationOverlayGeometry() {
+        NavigationOverlayHost host = navigationOverlayHost;
+        if (host == null || host.getParent() != getParent()) return;
+        if (host.getLeft() != getLeft() || host.getTop() != getTop()
+                || host.getRight() != getRight() || host.getBottom() != getBottom()) {
+            ViewParent parent = host.getParent();
+            if (parent instanceof View) ((View) parent).invalidate();
+            host.layout(0, 0, 0, 0);
+            host.invalidate();
+        }
+        if (host.getVisibility() != getVisibility()) host.setVisibility(getVisibility());
+    }
+
+    private void detachNavigationOverlayHost() {
+        ++navigationOverlayGeneration;
+        navigationOverlayAttachPosted = false;
+        final NavigationOverlayHost oldHost = navigationOverlayHost;
+        navigationOverlayHost = null;
+        if (oldHost == null) return;
+        oldHost.setVisibility(View.INVISIBLE);
+        oldHost.getOverlay().remove(navigationOverlay);
+        final ViewParent oldParent = oldHost.getParent();
+        if (oldParent instanceof View) ((View) oldParent).invalidate();
+        // Parent dispatchDetachedFromWindow/removeAllViews may be iterating.
+        // Capture exact old identities so reattachment cannot remove a new host.
+        inputHandler.post(() -> {
+            if (oldParent instanceof ViewGroup && oldHost.getParent() == oldParent) {
+                ((ViewGroup) oldParent).removeView(oldHost);
+                ((ViewGroup) oldParent).invalidate();
+            }
+        });
+    }
 
     private final Runnable boundsRefresh = new Runnable() {
         @Override public void run() {
-            if (!MODE_TV.equals(navigationMode) || !hasWindowFocus() || !isShown()) return;
+            if (!MODE_TV.equals(navigationMode) || !hasWindowFocus() || !isShown() || !isFocused()) return;
             final int generation = tvInputGeneration;
             evaluateJavascript("window.__lanternTvFocusV1 ? window.__lanternTvFocusV1.bounds() : null", value -> {
                 if (generation != tvInputGeneration) return;
                 updateTvBounds(value);
                 inputHandler.removeCallbacks(this);
-                inputHandler.postDelayed(this, 220L);
+                inputHandler.postDelayed(this, 120L);
             });
         }
     };
@@ -81,7 +197,9 @@ public final class RemoteWebView extends WebView {
             final float frameScale = Math.max(0.5f, Math.min(2.2f,
                     (now - lastMovementAt) / (float) FRAME_MS));
             final float acceleration = Math.min(1f, (now - moveStartedAt) / 1000f);
-            final float distance = density * (5f + acceleration * 14f) * frameScale;
+            // Keep short D-pad taps precise enough for compact TV controls;
+            // holding a direction still accelerates for long-page scrolling.
+            final float distance = density * (3f + acceleration * 9f) * frameScale;
             lastMovementAt = now;
             int horizontal = ((heldDirections & RIGHT) != 0 ? 1 : 0)
                     - ((heldDirections & LEFT) != 0 ? 1 : 0);
@@ -135,9 +253,15 @@ public final class RemoteWebView extends WebView {
         cursorDot.setStyle(Paint.Style.FILL);
         tvOutline.setStyle(Paint.Style.STROKE);
         tvOutline.setStrokeWidth(3f * density);
-        tvOutline.setColor(Color.rgb(94, 224, 188));
+        tvOutline.setColor(Color.rgb(116, 239, 207));
+        tvHalo.setStyle(Paint.Style.STROKE); tvHalo.setStrokeWidth(8f * density);
+        tvHalo.setColor(0xd9101c27);
+        nativeControls = new TvWebControls(this);
         setFocusable(true);
         setFocusableInTouchMode(true);
+        // The native default focus highlight tints the entire web surface,
+        // including its pointer. This view supplies its own precise TV frame.
+        if (android.os.Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
         try (InputStream in = context.getAssets().open("tv-navigation.js")) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096]; int count;
@@ -154,6 +278,7 @@ public final class RemoteWebView extends WebView {
     }
 
     public void setNavigationMode(String mode) {
+        nativeControls.dismiss();
         stopInput();
         tvFocusVisible = false;
         navigationMode = MODE_CURSOR.equals(mode) ? MODE_CURSOR : MODE_SCROLL.equals(mode) ? MODE_SCROLL : MODE_TV;
@@ -167,7 +292,7 @@ public final class RemoteWebView extends WebView {
 
     public void refreshTvNavigation() {
         if (MODE_TV.equals(navigationMode)) evaluateJavascript(tvNavigationScript +
-                "\nif(window.__lanternTvFocusV1)window.__lanternTvFocusV1.setEnabled(true);", null);
+                "\nif(window.__lanternTvFocusV1)window.__lanternTvFocusV1.setEnabled(true,true);", null);
         else evaluateJavascript("if(window.__lanternTvFocusV1)window.__lanternTvFocusV1.setEnabled(false);", null);
         inputHandler.removeCallbacks(boundsRefresh);
         if (MODE_TV.equals(navigationMode)) inputHandler.postDelayed(boundsRefresh, 220L);
@@ -176,7 +301,7 @@ public final class RemoteWebView extends WebView {
     private void moveTvFocus(int direction) {
         String name = direction == LEFT ? "left" : direction == RIGHT ? "right" : direction == UP ? "up" : "down";
         final int generation = tvInputGeneration;
-        evaluateJavascript(tvNavigationScript + "\n(function(){if(window.__lanternTvFocusV1){window.__lanternTvFocusV1.setEnabled(true);window.__lanternTvFocusV1.move('" + name + "');return window.__lanternTvFocusV1.bounds();}return null;})()",
+        evaluateJavascript(tvNavigationScript + "\n(function(){if(window.__lanternTvFocusV1){window.__lanternTvFocusV1.setEnabled(true,true);window.__lanternTvFocusV1.move('" + name + "');return window.__lanternTvFocusV1.bounds();}return null;})()",
                 value -> { if (generation == tvInputGeneration) updateTvBounds(value); });
     }
 
@@ -188,17 +313,23 @@ public final class RemoteWebView extends WebView {
             tvRight = (float) bounds.getDouble("right"); tvBottom = (float) bounds.getDouble("bottom");
             tvFocusVisible = tvRight > tvLeft && tvBottom > tvTop;
         } catch (Exception ignored) { tvFocusVisible = false; }
-        invalidate();
+        invalidateNavigationOverlay();
     }
 
-    public void onPageLoading() { stopInput(); tvFocusVisible = false; invalidate(); }
+    /** Invalidates pending app paging before an explicit navigation starts. */
+    public void prepareForNavigation() { ++pageScrollRequest; stopInput(); }
+
+    public void onPageLoading() { ++pageGeneration; nativeControls.dismiss(); stopInput(); tvFocusVisible = false; invalidateNavigationOverlay(); }
+    int pageGeneration() { return pageGeneration; }
 
     private void tapTvFocus() {
         final int generation = tvInputGeneration;
-        evaluateJavascript("window.__lanternTvFocusV1 ? window.__lanternTvFocusV1.point() : null", value -> {
+        evaluateJavascript("window.__lanternTvFocusV1 ? window.__lanternTvFocusV1.activation() : null", value -> {
             if (generation != tvInputGeneration || !MODE_TV.equals(navigationMode) || !hasWindowFocus() || !isShown()) return;
             try {
-                JSONObject point = new JSONObject(value);
+                JSONObject control = new JSONObject(value);
+                if (nativeControls.open(control)) return;
+                JSONObject point = control.getJSONObject("point");
                 float x = (float) point.getDouble("x"), y = (float) point.getDouble("y");
                 if (x >= 0 && x <= 1 && y >= 0 && y <= 1) touchAt(x * getWidth(), y * getHeight());
             } catch (Exception ignored) { moveTvFocus(DOWN); }
@@ -209,19 +340,19 @@ public final class RemoteWebView extends WebView {
         ensureCursor();
         cursorVisible = true;
         inputHandler.removeCallbacks(hideTemporaryCursor);
-        invalidate();
+        invalidateNavigationOverlay();
     }
 
     public void hideCursor() {
         cursorVisible = false;
         inputHandler.removeCallbacks(hideTemporaryCursor);
-        invalidate();
+        invalidateNavigationOverlay();
     }
 
     public void resetCursorPosition() {
         cursorInitialized = false;
         ensureCursor();
-        invalidate();
+        invalidateNavigationOverlay();
     }
 
     /** Clears all key state when opening controls or pausing the activity. */
@@ -242,16 +373,134 @@ public final class RemoteWebView extends WebView {
     /** Scrolls almost one page while preserving WebView's normal page behavior. */
     public void scrollPage(int direction) {
         ensureCursor();
-        if (direction != 0) queueScroll(0, Math.round(getHeight() * 0.72f) * (direction < 0 ? -1 : 1), true);
+        if (direction != 0) {
+            final int generation = pageGeneration;
+            final int request = ++pageScrollRequest;
+            final int sign = direction < 0 ? -1 : 1;
+            final String requestKey = generation + ":" + request;
+            final String metrics = "var r=document.scrollingElement||document.documentElement,b=document.body;"
+                    + "var h=window.innerHeight||r.clientHeight;"
+                    + "var y=typeof window.scrollY==='number'?window.scrollY:(r.scrollTop||0);"
+                    + "var maximum=Math.max(0,Math.max(r.scrollHeight,b?b.scrollHeight:0)-h);";
+            final String snapshot = "(function(){if(window.__lanternPageScrollRequest!=='" + requestKey + "')return null;"
+                    + metrics + "return {y:y,viewport:h,maximum:maximum};})()";
+            // DOM and native offsets can use different units. Capture a CSS
+            // baseline before Chromium's native action, not an absolute y>0.
+            evaluateJavascript("(function(){window.__lanternPageScrollRequest='" + requestKey + "';"
+                    + metrics + "return {y:y,viewport:h,maximum:maximum};})()", baselineValue -> {
+                if (generation != pageGeneration || request != pageScrollRequest || !isAttachedToWindow()) return;
+                final int nativeBefore = getScrollY();
+                final double[] baseline = {Double.NaN, Double.NaN, Double.NaN};
+                try {
+                    JSONObject state = new JSONObject(baselineValue);
+                    baseline[0] = state.getDouble("y");
+                    baseline[1] = state.getDouble("viewport");
+                    baseline[2] = state.getDouble("maximum");
+                } catch (Exception ignored) { }
+                // Use one immediate, range-bounded native action. Provider pageDown/up
+                // starts an animation whose lifetime the app cannot bind to its page token.
+                final int nativeExtent = Math.max(0, computeVerticalScrollExtent());
+                final long nativeMaximum = Math.max(0L, (long) computeVerticalScrollRange() - nativeExtent);
+                final long nativeStep = nativeExtent > 48 ? nativeExtent - 24L : nativeExtent / 2L;
+                final int nativeTarget = (int) Math.max(0L, Math.min(nativeMaximum,
+                        (long) nativeBefore + sign * nativeStep));
+                RemoteWebView.super.scrollTo(getScrollX(), nativeTarget);
+                boolean nativeAccepted = nativeTarget != nativeBefore && getScrollY() == nativeTarget;
+                if (nativeAccepted) return;
+                // If JavaScript is unavailable, retain normal native paging;
+                // unknown DOM coordinates must not cause a second blind page.
+                if (!(baseline[1] > 0 && baseline[1] <= Double.MAX_VALUE
+                        && baseline[2] >= 0 && baseline[2] <= Double.MAX_VALUE
+                        && baseline[0] >= 0 && baseline[0] <= baseline[2])) return;
+                final double target = Math.max(0, Math.min(baseline[2], baseline[0] + sign * baseline[1] * 0.72));
+                final double distance = (target - baseline[0]) * sign;
+                if (distance < 1) return;
+                postDelayed(() -> {
+                    if (generation != pageGeneration || request != pageScrollRequest || !isAttachedToWindow()) return;
+                    // Finish only the missing signed distance to a fixed
+                    // bounded target. A full relative page would double-scroll
+                    // a slow/partly completed native animation on WebView 66.
+                    evaluateJavascript(
+                        "(function(){if(window.__lanternPageScrollRequest!=='" + requestKey + "')return null;"
+                        + metrics + "var goal=Math.max(0,Math.min(maximum," + target + "));"
+                        + "if((goal-y)*" + sign + ">1){window.scrollTo(0,goal);"
+                        + "var a=typeof window.scrollY==='number'?window.scrollY:(r.scrollTop||0);"
+                        + "if((goal-a)*" + sign + ">1){r.scrollTop=goal;if(b)b.scrollTop=goal;}}"
+                        + "return {y:typeof window.scrollY==='number'?window.scrollY:(r.scrollTop||0)};})()",
+                        correctedValue -> {
+                            if (generation != pageGeneration || request != pageScrollRequest || !isAttachedToWindow()) return;
+                            try {
+                                double y = new JSONObject(correctedValue).getDouble("y");
+                                if ((y - baseline[0]) * sign >= distance - 1) return;
+                            } catch (Exception ignored) { }
+                            // Give a deferred DOM/layout update time to finish
+                            // before considering one native supplement. This
+                            // replaces the independent, racing native timer.
+                            postDelayed(() -> {
+                                if (generation != pageGeneration || request != pageScrollRequest || !isAttachedToWindow()) return;
+                                evaluateJavascript(snapshot, settledValue -> {
+                                    if (generation != pageGeneration || request != pageScrollRequest || !isAttachedToWindow()) return;
+                                    try {
+                                        double y = new JSONObject(settledValue).getDouble("y");
+                                        if (!(y >= 0 && y <= Double.MAX_VALUE)) return;
+                                        if (!((target - y) * sign > 1)) return;
+                                        double scale = getHeight() / baseline[1];
+                                        double missingDom = (target - y) * sign * scale;
+                                        double missingNative = distance * scale - (getScrollY() - nativeBefore) * sign;
+                                        int supplement = (int) Math.round(Math.max(0, Math.min(missingDom, missingNative)));
+                                        if (supplement > 0) RemoteWebView.super.scrollBy(0, sign * supplement);
+                                    } catch (Exception ignored) { }
+                                });
+                            }, 180L);
+                        });
+                }, 240L);
+            });
+        }
         notifyActivity(true);
+    }
+
+    /** Force the outer document scroll used by the four-window page action. */
+    void scrollDocumentPage(int direction) {
+        if (direction == 0) return;
+        final int generation = pageGeneration;
+        final double amount = direction < 0 ? -0.78 : 0.78;
+        final int[] retries = {0};
+        Runnable action = new Runnable() { @Override public void run() {
+            if (generation != pageGeneration || !isAttachedToWindow()) return;
+            evaluateJavascript(
+                "(function(){try{var n=window.innerHeight*" + amount + ";"
+                + "var d=document, r=d.scrollingElement||d.documentElement, b=d.body;"
+                + "var before=window.scrollY||r.scrollTop||0;"
+                + "window.scrollBy(0,n);"
+                + "var after=window.scrollY||r.scrollTop||0;"
+                + "if(Math.abs(after-before)<1){r.scrollTop=before+n;"
+                + "if(b)b.scrollTop=before+n;window.scrollTo(0,before+n);"
+                + "after=window.scrollY||r.scrollTop||0;}"
+                + "return {before:before,after:after};}"
+                + "catch(e){return {error:String(e)};}})()",
+                value -> {
+                    if (generation != pageGeneration || !isAttachedToWindow()) return;
+                    try {
+                        JSONObject result = new JSONObject(value);
+                        if (Math.abs(result.optDouble("after", 0) - result.optDouble("before", 0)) < 1 && retries[0]++ < 2) {
+                            // Retry after Chromium has completed a pending
+                            // layout; this is needed by WebView 66 on long pages.
+                            postDelayed(this, 180L);
+                        }
+                    } catch (Exception ignored) { if (retries[0]++ < 2) postDelayed(this, 180L); }
+                });
+        }};
+        postDelayed(action, 100L);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         final int key = event.getKeyCode();
         if (key == KeyEvent.KEYCODE_PAGE_DOWN || key == KeyEvent.KEYCODE_PAGE_UP
                 || key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_CHANNEL_UP) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) scrollPage(
-                    key == KeyEvent.KEYCODE_PAGE_DOWN || key == KeyEvent.KEYCODE_CHANNEL_DOWN ? 1 : -1);
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                notifyActivity(true);
+                scrollPage(key == KeyEvent.KEYCODE_PAGE_DOWN || key == KeyEvent.KEYCODE_CHANNEL_DOWN ? 1 : -1);
+            }
             return true;
         }
         if (key == KeyEvent.KEYCODE_MENU) {
@@ -283,12 +532,14 @@ public final class RemoteWebView extends WebView {
                     // Apply one visible step synchronously, then accelerate holds.
                     float sx = direction == LEFT ? -1 : direction == RIGHT ? 1 : 0;
                     float sy = direction == UP ? -1 : direction == DOWN ? 1 : 0;
-                    if (cursorMode) movePointer(sx * density * 26f, sy * density * 26f);
+                    if (cursorMode) movePointer(sx * 2f, sy * 2f);
                     else scrollAtCursor(Math.round(sx * density * 85f), Math.round(sy * density * 85f));
                     notifyActivity(true);
                     if (!movementPosted) {
                         movementPosted = true;
-                        inputHandler.postDelayed(movement, 60L);
+                        // Leave short taps as a single two-pixel adjustment.
+                        // Continuous movement starts only after a deliberate hold.
+                        inputHandler.postDelayed(movement, cursorMode ? 220L : 60L);
                     }
                 }
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
@@ -300,7 +551,7 @@ public final class RemoteWebView extends WebView {
             }
             return true;
         }
-        if (key == KeyEvent.KEYCODE_DPAD_CENTER) {
+        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (!centerDown && event.getRepeatCount() == 0) {
                     heldDirections = 0;
@@ -350,12 +601,12 @@ public final class RemoteWebView extends WebView {
 
     private void movePointer(float dx, float dy) {
         ensureCursor();
-        float marginX = Math.min(24f * density, getWidth() / 4f);
-        float marginY = Math.min(24f * density, getHeight() / 4f);
-        float minimumX = marginX;
-        float maximumX = Math.max(minimumX, getWidth() - marginX);
-        float minimumY = marginY;
-        float maximumY = Math.max(minimumY, getHeight() - marginY);
+        // The pointer's hotspot can reach every drawable pixel. A visual
+        // cursor radius must never reserve an unclickable border around pages.
+        float minimumX = 0f;
+        float maximumX = Math.max(0f, getWidth() - 1f);
+        float minimumY = 0f;
+        float maximumY = Math.max(0f, getHeight() - 1f);
         float nextX = cursorX + dx;
         float nextY = cursorY + dy;
         int scrollX = 0;
@@ -374,7 +625,7 @@ public final class RemoteWebView extends WebView {
         cursorY = Math.max(minimumY, Math.min(maximumY, nextY));
         if (scrollX != 0 || scrollY != 0) scrollAtCursor(scrollX, scrollY);
         dispatchHover();
-        invalidate();
+        invalidateNavigationOverlay();
     }
 
     private void scrollAtCursor(int dx, int dy) {
@@ -474,6 +725,23 @@ public final class RemoteWebView extends WebView {
         }
     }
 
+    interface MediaPlayResult { void onResult(boolean touched); }
+    void playMediaWithTrustedTouch(MediaPlayResult result) {
+        final int generation = pageGeneration;
+        evaluateJavascript("window.__lanternTvFocusV1 && window.__lanternTvFocusV1.prepareMediaPlay()", value -> {
+            if (generation != pageGeneration || !isShown() || getWidth() <= 0 || getHeight() <= 0) { result.onResult(false); return; }
+            try {
+                JSONObject point = new JSONObject(value);
+                double x = point.getDouble("x"), y = point.getDouble("y");
+                if (!point.has("x") || !point.has("y") || x < 0 || x > 1 || y < 0 || y > 1) throw new IllegalArgumentException();
+                touchAt((float)(x * getWidth()), (float)(y * getHeight())); result.onResult(true);
+            } catch (Exception error) {
+                evaluateJavascript("window.__lanternTvFocusV1 && window.__lanternTvFocusV1.cancelMediaPlay()", null);
+                result.onResult(false);
+            }
+        });
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!injectingTouch && (event.getActionMasked() == MotionEvent.ACTION_DOWN
                 || event.getActionMasked() == MotionEvent.ACTION_MOVE)) {
@@ -482,7 +750,7 @@ public final class RemoteWebView extends WebView {
             cursorInitialized = true;
             if (event.isFromSource(InputDevice.SOURCE_MOUSE)) showCursor();
             else hideCursor();
-            notifyActivity(false);
+            notifyActivity(true);
         }
         return super.onTouchEvent(event);
     }
@@ -495,8 +763,9 @@ public final class RemoteWebView extends WebView {
                 cursorY = event.getY();
                 cursorInitialized = true;
                 showCursor();
-                notifyActivity(false);
+                notifyActivity(true);
             }
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) notifyActivity(true);
         }
         return super.onGenericMotionEvent(event);
     }
@@ -509,25 +778,37 @@ public final class RemoteWebView extends WebView {
         }
     }
 
-    @Override protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
+    private void invalidateNavigationOverlay() {
+        if (navigationOverlay != null) navigationOverlay.invalidateSelf();
+        NavigationOverlayHost host = navigationOverlayHost;
+        if (host != null) {
+            syncNavigationOverlayGeometry();
+            host.invalidate();
+        } else {
+            scheduleNavigationOverlayHost();
+        }
+        invalidate();
+    }
+
+    @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+        super.onScrollChanged(x, y, oldX, oldY);
+        invalidateNavigationOverlay();
+    }
+
+    private void drawNavigationOverlay(Canvas canvas) {
         ensureCursor();
-        if (MODE_TV.equals(navigationMode) && tvFocusVisible) {
+        if (MODE_TV.equals(navigationMode) && tvFocusVisible && isFocused()) {
             int saved = canvas.save();
-            canvas.translate(getScrollX(), getScrollY());
             float inset = 3f * density;
-            canvas.drawRoundRect(Math.max(inset, tvLeft * getWidth() - inset),
-                    Math.max(inset, tvTop * getHeight() - inset),
-                    Math.min(getWidth() - inset, tvRight * getWidth() + inset),
-                    Math.min(getHeight() - inset, tvBottom * getHeight() + inset),
-                    5f * density, 5f * density, tvOutline);
+            float left = Math.max(inset, tvLeft * getWidth() - inset), top = Math.max(inset, tvTop * getHeight() - inset);
+            float right = Math.min(getWidth() - inset, tvRight * getWidth() + inset), bottom = Math.min(getHeight() - inset, tvBottom * getHeight() + inset);
+            canvas.drawRoundRect(left, top, right, bottom, 8f * density, 8f * density, tvHalo);
+            canvas.drawRoundRect(left, top, right, bottom, 8f * density, 8f * density, tvOutline);
             canvas.restoreToCount(saved);
         }
         if (!cursorVisible || !cursorInitialized) return;
         int saved = canvas.save();
-        // View's drawing canvas has already been translated by its scroll offset.
-        canvas.translate(getScrollX(), getScrollY());
-        float radius = (centerDown ? 8f : 9.5f) * density;
+        float radius = (centerDown ? 6f : 7f) * density;
         canvas.drawCircle(cursorX, cursorY, radius + 2f * density, cursorOutline);
         canvas.drawCircle(cursorX, cursorY, radius, cursorFill);
         canvas.drawCircle(cursorX, cursorY, 3f * density, cursorDot);
@@ -536,19 +817,45 @@ public final class RemoteWebView extends WebView {
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if (navigationOverlay != null) navigationOverlay.setBounds(0, 0, width, height);
+        tvFocusVisible = false;
+        inputHandler.removeCallbacks(boundsRefresh);
+        if (MODE_TV.equals(navigationMode)) inputHandler.postDelayed(boundsRefresh, 60);
         if (!cursorInitialized) {
             ensureCursor();
         } else {
             if (oldWidth > 0) cursorX *= width / (float) oldWidth;
             if (oldHeight > 0) cursorY *= height / (float) oldHeight;
-            cursorX = Math.max(0f, Math.min(width, cursorX));
-            cursorY = Math.max(0f, Math.min(height, cursorY));
+            cursorX = Math.max(0f, Math.min(Math.max(0, width - 1), cursorX));
+            cursorY = Math.max(0f, Math.min(Math.max(0, height - 1), cursorY));
+        }
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ++navigationOverlayGeneration;
+        navigationOverlayAttachPosted = false;
+        scheduleNavigationOverlayHost();
+    }
+
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (changed) syncNavigationOverlayGeometry();
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (navigationOverlayHost != null) {
+            syncNavigationOverlayGeometry();
+            navigationOverlayHost.invalidate();
         }
     }
 
     @Override protected void onFocusChanged(boolean gainFocus, int direction, Rect oldRect) {
         super.onFocusChanged(gainFocus, direction, oldRect);
         if (!gainFocus) stopInput();
+        else if (MODE_TV.equals(navigationMode)) { inputHandler.removeCallbacks(boundsRefresh); inputHandler.post(boundsRefresh); }
+        invalidateNavigationOverlay();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -558,11 +865,14 @@ public final class RemoteWebView extends WebView {
     }
 
     @Override public void onPause() {
+        nativeControls.dismiss();
         stopInput();
         super.onPause();
     }
 
     @Override protected void onDetachedFromWindow() {
+        detachNavigationOverlayHost();
+        nativeControls.dismiss();
         stopInput();
         super.onDetachedFromWindow();
     }

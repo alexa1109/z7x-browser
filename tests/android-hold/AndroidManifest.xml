@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lantern.tvbrowser.keyholdqa">
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28" />
+    <application android:label="Lantern Key Hold QA" android:allowBackup="false" android:hasCode="true" />
+    <instrumentation android:name=".KeyHoldInstrumentation" android:targetPackage="com.lantern.tvbrowser" android:functionalTest="true" android:handleProfiling="false" />
+</manifest>

@@ -11,5 +11,19 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowIsFloating">false</item>
+        <item name="android:alertDialogTheme">@style/TvDialogTheme</item>
+        <item name="android:colorControlHighlight">#446E8B7F</item>
+        <item name="android:textColorHighlight">#3D7469</item>
+    </style>
+    <style name="TvDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#74EFCF</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:windowMinWidthMajor">68%</item>
+        <item name="android:windowMinWidthMinor">85%</item>
+        <item name="android:colorControlHighlight">#446E8B7F</item>
+        <item name="android:textColorPrimary">#F2F7FA</item>
+        <item name="android:textColorSecondary">#B5C6D2</item>
+        <item name="android:colorControlNormal">#A5C4C4</item>
     </style>
 </resources>

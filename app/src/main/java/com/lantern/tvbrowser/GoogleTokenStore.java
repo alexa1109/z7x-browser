@@ -35,10 +35,19 @@ final class GoogleTokenStore {
         cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
         return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), "UTF-8");
     }
-    void put(String name, String value) throws Exception {
+    private String encrypt(String value) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key());
-        String data = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(value.getBytes("UTF-8")), Base64.NO_WRAP);
+        return Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(value.getBytes("UTF-8")), Base64.NO_WRAP);
+    }
+    void put(String name, String value) throws Exception {
+        String data = encrypt(value);
         if (!context.getSharedPreferences("google_secure", 0).edit().putString(name, data).commit()) throw new Exception("无法保存授权");
+    }
+    void saveAccount(String refresh, String email) throws Exception {
+        String encryptedRefresh = encrypt(refresh), encryptedEmail = encrypt(email);
+        if (!context.getSharedPreferences("google_secure", 0).edit()
+                .putString("refresh", encryptedRefresh).putString("email", encryptedEmail).commit())
+            throw new Exception("无法保存 Google 授权，请重新登录");
     }
     void clearAccount() throws Exception {
         if (!context.getSharedPreferences("google_secure", 0).edit().remove("refresh").remove("email").commit())

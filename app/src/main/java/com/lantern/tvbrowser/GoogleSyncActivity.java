@@ -47,16 +47,18 @@ public final class GoogleSyncActivity extends Activity {
         add(column, "配置 Google OAuth 客户端", this::configure);
         add(column, "返回浏览器", this::finish);
         column.addView(text("同步范围：灯塔收藏。Chrome 书签、密码、历史和网站登录 Cookie 不属于此同步范围。", 15));
+        column.addView(text("此登录用于收藏同步，不会让网页自动登录 Google。授权与同步使用系统网络；需要代理时先连接系统 VPN。", 15));
         task(this::showAccount);
     }
     private interface Work { void run() throws Exception; }
     private void task(Work work) {
+        if (dead) return;
         if (busy) { setStatus("操作进行中，请稍候"); return; }
         busy = true; io.execute(() -> { try { work.run(); } catch (Exception e) { setStatus(safeError(e)); } finally { busy = false; } });
     }
     private String safeError(Exception e) {
         String msg = e.getMessage();
-        return msg != null && (msg.startsWith("HTTP ") || msg.startsWith("Google：") || msg.startsWith("请") || msg.startsWith("同步") || msg.startsWith("收藏") || msg.startsWith("Google 同步")) ? msg : "操作失败，请检查网络、客户端配置或账号授权；本机收藏已保留";
+        return msg != null && (msg.startsWith("HTTP ") || msg.startsWith("Google：") || msg.startsWith("请") || msg.startsWith("同步") || msg.startsWith("收藏") || msg.startsWith("云端") || msg.startsWith("合并") || msg.startsWith("无法") || msg.startsWith("本机") || msg.startsWith("Google 同步")) ? msg : "操作失败，请检查网络、客户端配置或账号授权；本机收藏已保留";
     }
     private JSONObject form(String endpoint, Map<String,String> values) throws Exception {
         StringBuilder out = new StringBuilder();
@@ -82,6 +84,7 @@ public final class GoogleSyncActivity extends Activity {
         setStatus(email.isEmpty() ? (bookmarks.preferences().getString("google_client_id", "").isEmpty() ? "待配置 Google OAuth 客户端" : "客户端已配置，请登录 Google") : "已登录：" + email);
     }
     private void beginLogin() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 23) throw new Exception("Google 同步需要 Android 6.0 及以上");
         if (loginActive) throw new Exception("Google：手机授权正在等待中");
         loginActive = true;
         try {
@@ -103,6 +106,7 @@ public final class GoogleSyncActivity extends Activity {
             dialog.setOnCancelListener(d -> { ++loginGeneration; loginActive = false; });
             loginDialog = dialog;
             dialog.show();
+            PhoneRemoteBridge.dialog(this, dialog);
         });
         setStatus("等待手机授权…"); poll(code, interval, expires, generation);
         } catch (Exception error) { loginActive = false; throw error; }
@@ -119,9 +123,10 @@ public final class GoogleSyncActivity extends Activity {
                 requireOAuth(result);
                 if (dead || generation != loginGeneration) return;
                 if (result.optString("refresh_token").isEmpty()) throw new Exception("Google：未返回长期授权，请重新授权");
-                secrets.put("refresh", result.getString("refresh_token")); takeAccess(result);
-                JSONObject identity = new JSONObject(authorized("https://openidconnect.googleapis.com/v1/userinfo", "GET", null, null).text());
-                secrets.put("email", identity.optString("email", "Google 账号"));
+                takeAccess(result);
+                JSONObject identity = new JSONObject(authorized("https://openidconnect.googleapis.com/v1/userinfo", "GET", null, null, null, false).text());
+                if (dead || generation != loginGeneration) { access = ""; accessExpiry = 0; return; }
+                secrets.saveAccount(result.getString("refresh_token"), identity.optString("email", "Google 账号"));
                 runOnUiThread(() -> {
                     if (loginDialog != null) { loginDialog.dismiss(); loginDialog = null; }
                 });
@@ -142,16 +147,37 @@ public final class GoogleSyncActivity extends Activity {
         if (!access.isEmpty() && System.currentTimeMillis() < accessExpiry) return;
         String token = secrets.get("refresh"); if (token.isEmpty()) throw new Exception("请先登录 Google");
         Map<String,String> data = client(); data.put("refresh_token", token); data.put("grant_type", "refresh_token");
-        JSONObject result = form(TOKEN, data); requireOAuth(result); takeAccess(result);
+        JSONObject result = form(TOKEN, data);
+        if ("invalid_grant".equals(result.optString("error"))) {
+            access = ""; accessExpiry = 0; secrets.clearAccount();
+            throw new Exception("Google：授权已过期或撤销，请重新登录；本机收藏保留");
+        }
+        requireOAuth(result); takeAccess(result);
     }
     private SafeHttp.Response authorized(String url, String method, byte[] data, String type) throws Exception {
         return authorized(url, method, data, type, null);
     }
     private SafeHttp.Response authorized(String url, String method, byte[] data, String type, Map<String,String> extra) throws Exception {
-        refresh(); Map<String,String> headers = new HashMap<>(); headers.put("Authorization", "Bearer " + access);
+        return authorized(url, method, data, type, extra, true);
+    }
+    private SafeHttp.Response authorized(String url, String method, byte[] data, String type, Map<String,String> extra, boolean retryUnauthorized) throws Exception {
+        // Pending-login userinfo belongs only to the newly issued access token,
+        // never to a refresh token still stored for a previously signed-in account.
+        if (retryUnauthorized) refresh();
+        else if (access.isEmpty()) throw new Exception("请先登录 Google");
+        Map<String,String> headers = new HashMap<>(); headers.put("Authorization", "Bearer " + access);
         if (type != null) headers.put("Content-Type", type);
         if (extra != null) headers.putAll(extra);
-        SafeHttp.Response result = SafeHttp.request(url, method, data, headers, 1024*1024); result.requireSuccess(); return result;
+        SafeHttp.Response result = SafeHttp.request(url, method, data, headers, 1024*1024);
+        if (result.status == 401) {
+            access = ""; accessExpiry = 0;
+            if (retryUnauthorized) {
+                refresh(); headers.put("Authorization", "Bearer " + access);
+                result = SafeHttp.request(url, method, data, headers, 1024*1024);
+                if (result.status == 401) { access = ""; accessExpiry = 0; }
+            }
+        }
+        result.requireSuccess(); return result;
     }
     private void sync() throws Exception {
         if (bookmarks.isReadOnly()) throw new Exception("收藏数据版本不兼容，请更新浏览器");
@@ -245,17 +271,25 @@ public final class GoogleSyncActivity extends Activity {
         System.arraycopy(suffix, 0, output, at, suffix.length); return output;
     }
     private void confirmSignOut() {
-        new AlertDialog.Builder(this).setTitle("退出 Google 账号")
+        if (busy) { setStatus("操作进行中，请稍候再退出"); return; }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("退出 Google 账号")
                 .setMessage("会清除本机保存的登录信息并尝试撤销 Google 授权。撤销可能同时影响同一 Google Cloud 项目中此账号授权的其他客户端；灯塔收藏不会删除。")
                 .setPositiveButton("退出并撤销", (d, w) -> task(this::signOut))
-                .setNegativeButton("取消", null).show();
+                .setNegativeButton("取消", null).create();
+        dialog.show(); PhoneRemoteBridge.dialog(this, dialog);
     }
 
     private void signOut() throws Exception {
         ++loginGeneration; loginActive = false; closeLoginDialog();
-        String token = secrets.get("refresh");
+        String token;
+        boolean tokenUnreadable = false;
+        try { token = secrets.get("refresh"); } catch (Exception error) { token = ""; tokenUnreadable = true; }
         access = ""; accessExpiry = 0;
         secrets.clearAccount();
+        if (tokenUnreadable) {
+            setStatus("本机已退出；原授权信息不可读，请在 Google 账号安全设置中移除此应用。收藏保留。");
+            return;
+        }
         if (!token.isEmpty()) {
             try {
                 String body = "token=" + URLEncoder.encode(token, "UTF-8");
@@ -270,21 +304,71 @@ public final class GoogleSyncActivity extends Activity {
         }
         setStatus("已退出并撤销 Google 授权，本机收藏保留");
     }
+    private static final class ConfigEditText extends EditText {
+        private android.view.View.OnKeyListener navigation;
+        ConfigEditText(android.content.Context context) { super(context); }
+        void setNavigationListener(android.view.View.OnKeyListener listener) {
+            navigation = listener;
+            setOnKeyListener(listener);
+        }
+        @Override public boolean onKeyPreIme(int key, android.view.KeyEvent event) {
+            if (navigation != null && navigation.onKey(this, key, event)) return true;
+            return super.onKeyPreIme(key, event);
+        }
+    }
     private void configure() {
+        if (busy) { setStatus("操作进行中，请稍候再配置客户端"); return; }
         ++loginGeneration; loginActive = false; closeLoginDialog();
         LinearLayout box = new LinearLayout(this); box.setOrientation(1); box.setPadding(24,12,24,12);
-        EditText id = new EditText(this); id.setHint("电视类型 OAuth Client ID"); id.setSingleLine(true); id.setText(bookmarks.preferences().getString("google_client_id", "")); box.addView(id);
-        EditText secret = new EditText(this); secret.setHint("Client secret（留空则保留当前值）"); secret.setSingleLine(true); secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); box.addView(secret);
-        new AlertDialog.Builder(this).setTitle("Google Cloud 客户端").setView(box).setPositiveButton("保存", (d,w) -> task(() -> {
-            String value = id.getText().toString().trim();
+        ConfigEditText id = new ConfigEditText(this); id.setHint("电视类型 OAuth Client ID"); id.setSingleLine(true); id.setText(bookmarks.preferences().getString("google_client_id", "")); box.addView(id);
+        ConfigEditText secret = new ConfigEditText(this); secret.setHint("Client secret（留空则保留当前值）"); secret.setSingleLine(true); secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); box.addView(secret);
+        // Keep horizontal traversal on each editor; native caret handling stays unchanged.
+        id.setId(android.view.View.generateViewId());
+        secret.setId(android.view.View.generateViewId());
+        id.setNextFocusLeftId(id.getId());
+        id.setNextFocusRightId(id.getId());
+        secret.setNextFocusLeftId(secret.getId());
+        secret.setNextFocusRightId(secret.getId());
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Google Cloud 客户端").setView(box).setPositiveButton("保存", (d,w) -> {
+            final String value = id.getText().toString().trim();
+            final String entered = secret.getText().toString().trim();
+            task(() -> {
             if (!value.matches("[A-Za-z0-9._-]+\\.apps\\.googleusercontent\\.com")) throw new Exception("请填写正确的 OAuth Client ID");
-            String entered = secret.getText().toString().trim();
             String old = bookmarks.preferences().getString("google_client_id", "");
             if (!old.equals(value)) { secrets.clearAccount(); secrets.clearClientSecret(); access = ""; accessExpiry = 0; }
             if (!entered.isEmpty()) secrets.put("client_secret", entered);
             if (!bookmarks.preferences().edit().putString("google_client_id", value).commit()) throw new Exception("无法保存 Google OAuth 客户端配置");
             showAccount();
-        })).setNegativeButton("取消", null).show();
+            });
+        }).setNegativeButton("取消", null).create();
+        dialog.show(); PhoneRemoteBridge.dialog(this, dialog);
+        // Single-line inputs on TV can consume vertical keys instead of
+        // moving focus. Keep Left/Right available for editing the text.
+        android.view.View.OnKeyListener fields = (view, key, event) -> {
+            android.view.View target;
+            if (key == android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+                target = view == id ? secret : dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            else if (key == android.view.KeyEvent.KEYCODE_DPAD_UP && view == secret) target = id;
+            else return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) target.requestFocus();
+            return true;
+        };
+        id.setNavigationListener(fields); secret.setNavigationListener(fields);
+        android.view.View.OnKeyListener footer = (view, key, event) -> {
+            if (key != android.view.KeyEvent.KEYCODE_DPAD_UP) return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) secret.requestFocus();
+            return true;
+        };
+        android.view.View.OnFocusChangeListener footerFocus = (view, focused) -> {
+            if (!focused) return;
+            android.view.inputmethod.InputMethodManager ime =
+                (android.view.inputmethod.InputMethodManager) getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (ime != null) ime.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        };
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnFocusChangeListener(footerFocus);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnFocusChangeListener(footerFocus);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnKeyListener(footer);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnKeyListener(footer);
     }
     private void setStatus(String value) { runOnUiThread(() -> { if (!dead) status.setText(value); }); }
     private void closeLoginDialog() {
@@ -296,5 +380,7 @@ public final class GoogleSyncActivity extends Activity {
     }
     private TextView text(String value, int size) { TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(0xfff2f7fa); return view; }
     private void add(LinearLayout parent, String label, Runnable action) { Button button = new Button(this); button.setText(label); button.setTextSize(18); button.setOnClickListener(v -> action.run()); parent.addView(button,new LinearLayout.LayoutParams(-1,64)); }
+    @Override protected void onResume() { super.onResume(); PhoneRemoteBridge.active(this); }
+    @Override protected void onPause() { PhoneRemoteBridge.inactive(this); super.onPause(); }
     @Override public void onDestroy() { dead = true; loginActive = false; ++loginGeneration; io.shutdownNow(); super.onDestroy(); }
 }

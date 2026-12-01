@@ -13,6 +13,7 @@ public final class ProxyProfileStoreTest {
 
     public static void main(String[] args) throws Exception {
         persistsAcrossStoreInstances();
+        replacesConfigAtomically();
         restoresBackupAndRecoversOrphans();
         restoresMissingIndexAndRecoversOrphans();
         saveWithoutPrimaryKeepsBackup();
@@ -34,9 +35,25 @@ public final class ProxyProfileStoreTest {
             same("First", loaded.profiles.get(0).name);
             same("https://one.example/sub", loaded.profiles.get(0).source);
 
-            new ProxyProfileStore(fixture.root).save(Arrays.asList(profile(FIRST_ID, "Renamed", "https://one.example/sub")));
+            new ProxyProfileStore(fixture.root).save(Arrays.asList(profile(FIRST_ID, "Renamed", "https://two.example/sub")));
             same("Renamed", new ProxyProfileStore(fixture.root).load().profiles.get(0).name);
+            same("https://two.example/sub", new ProxyProfileStore(fixture.root).load().profiles.get(0).source);
             truth(new File(fixture.root, "profiles.json.bak").isFile());
+        } finally {
+            fixture.remove();
+        }
+    }
+
+    private static void replacesConfigAtomically() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            fixture.config(FIRST_ID);
+            ProxyProfileStore.Profile profile = profile(FIRST_ID, "First", "https://one.example/sub");
+            ProxyProfileStore store = new ProxyProfileStore(fixture.root);
+            store.save(Arrays.asList(profile));
+            store.replaceConfig(profile, "proxies:\n  - name: refreshed\n".getBytes("UTF-8"));
+            same("proxies:\n  - name: refreshed\n", fixture.read(FIRST_ID + ".yaml"));
+            truth(!new File(fixture.root, FIRST_ID + ".yaml.update.bak").exists());
         } finally {
             fixture.remove();
         }

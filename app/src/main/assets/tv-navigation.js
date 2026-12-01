@@ -1,11 +1,12 @@
 ﻿(function () {
   'use strict';
   if (window.__lanternTvFocusV1) return;
-  var enabled = false, focused = null, cached = [], cachedAt = 0, styled = [];
+  var enabled = false, focused = null, controlTarget = null, pendingMediaPlay = null, cached = [], cachedAt = 0, styled = [], nativeFrame = false;
   var semanticSelector = 'a[href],area[href],button,input:not([type="hidden"]),select,textarea,label[for],summary,' +
     '[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],' +
     '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],' +
     '[role="switch"],[role="slider"],[role="combobox"],[role="treeitem"],' +
+    '[role="spinbutton"],[role="textbox"],[role="searchbox"],[aria-haspopup],[aria-expanded],' +
     '[contenteditable]:not([contenteditable="false"]),[onclick],[data-action],video[controls],audio[controls]';
   function owner(e) { return e.ownerDocument.defaultView; }
   function parent(e) {
@@ -41,8 +42,9 @@
   }
   function valid(e) {
     if (!e || !e.ownerDocument || !e.getBoundingClientRect || e.disabled || e.getAttribute('aria-disabled') === 'true') return false;
+    if (e.matches && e.matches(':disabled')) return false;
     var r = e.getBoundingClientRect(), css = owner(e).getComputedStyle(e);
-    if (r.width < 3 || r.height < 3 || css.visibility !== 'visible' || css.display === 'none' || css.pointerEvents === 'none') return false;
+    if (r.width < 1 || r.height < 1 || css.visibility !== 'visible' || css.display === 'none' || css.pointerEvents === 'none') return false;
     for (var n = e, i = 0; n && i < 80; n = parent(n), i++) {
       if (n.hidden || n.getAttribute('aria-hidden') === 'true' || n.hasAttribute('inert')) return false;
       var s = owner(n).getComputedStyle(n);
@@ -63,7 +65,7 @@
         box.top = Math.max(box.top,pr.top); box.bottom = Math.min(box.bottom,pr.bottom);
       }
     }
-    return box.right-box.left >= 3 && box.bottom-box.top >= 3 ? box : null;
+    return box.right-box.left >= 1 && box.bottom-box.top >= 1 ? box : null;
   }
   function deepHit(x,y) {
     var root = document, hit = null;
@@ -86,10 +88,16 @@
   function hitPoint(e) {
     var b = clipped(e); if (!b) return null;
     var x = (b.left+b.right)/2, y = (b.top+b.bottom)/2;
-    var points = [[x,y],[x,b.top+2],[x,b.bottom-2],[b.left+2,y],[b.right-2,y]];
+    var ex = Math.min(2, Math.max(0.25, (b.right-b.left)/2-0.25));
+    var ey = Math.min(2, Math.max(0.25, (b.bottom-b.top)/2-0.25));
+    var points = [[x,y],[x,b.top+ey],[x,b.bottom-ey],[b.left+ex,y],[b.right-ex,y]];
     for (var i = 0; i < points.length; i++) {
       var hit = deepHit(points[i][0],points[i][1]);
-      if (hit && contains(e,hit)) return {x:points[i][0],y:points[i][1]};
+      // Require the actual hit target to belong to this control. An ancestor
+      // hit does not prove a covered child is clickable. Frames use the same
+      // check: a cross-origin frame is reachable only at an uncovered point.
+      if (hit && (hit === e || contains(e,hit)))
+        return {x:points[i][0],y:points[i][1]};
     }
     return null;
   }
@@ -97,9 +105,18 @@
     if (!enabled) return;
     for (var i = 0; i < styled.length; i++) if (styled[i].root === root && styled[i].style.parentNode) return;
     var doc = root.ownerDocument || root, style = doc.createElement('style');
-    style.textContent = '[data-lantern-tv-focus="on"]{outline:4px solid #5ee0bc!important;outline-offset:3px!important;box-shadow:0 0 0 6px rgba(16,23,29,.85)!important}';
+    style.textContent = focusStyle();
     (root.head || (root.nodeType === 9 ? root.documentElement : root)).appendChild(style);
     styled.push({root:root,style:style});
+  }
+  function focusStyle() {
+    return nativeFrame ? '[data-lantern-tv-focus="on"]{outline:none!important}' :
+      '[data-lantern-tv-focus="on"]{outline:3px solid #74efcf!important;outline-offset:3px!important;box-shadow:0 0 0 7px rgba(10,22,30,.78)!important}';
+  }
+  function activeModal() {
+    var modals=document.querySelectorAll('dialog[open],[aria-modal="true"]');
+    for(var i=modals.length-1;i>=0;i--) if(valid(modals[i]) && hitPoint(modals[i]))return modals[i];
+    return null;
   }
   function candidates() {
     if (Date.now()-cachedAt < 280) return cached.filter(valid);
@@ -118,11 +135,17 @@
         var strong = e.matches && e.matches(semanticSelector);
         var semantic = strong || (e.hasAttribute('tabindex') && Number(e.getAttribute('tabindex')) >= 0);
         var custom = false;
-        if (!semantic && /^(DIV|SPAN|LI|IMG|SVG|H[1-6])$/.test(e.tagName)) {
+        if (!semantic) {
           var css = owner(e).getComputedStyle(e);
           if (css.cursor === 'pointer') {
             var p = e.parentElement;
-            custom = !p || owner(p).getComputedStyle(p).cursor !== 'pointer';
+            var hasInteractiveChild = !!(e.querySelector && e.querySelector(
+              'a[href],button,input,select,textarea,[role],[tabindex],[contenteditable],[onclick],[data-action]'));
+            // Include custom elements and script-bound controls even when they
+            // are not common div/span/card tags. Exclude pointer wrappers that
+            // merely contain a real interactive child so the child receives
+            // the focus ring and activation point.
+            custom = !hasInteractiveChild && (!p || owner(p).getComputedStyle(p).cursor !== 'pointer');
           }
         }
         // Generic app roots / scroll regions are not a single giant button.
@@ -134,7 +157,12 @@
         if ((semantic || custom) && valid(e)) result.push(e);
       }
     }
-    scan(document,0); cached = result; cachedAt = Date.now(); return result;
+    scan(document,0);
+    // An ARIA modal can leave its background visible and hit-testable. Keep
+    // remote navigation inside the topmost modal, including transparent ones.
+    var modal=activeModal();
+    if (modal) result = result.filter(function(e) { return contains(modal,e); });
+    cached = result; cachedAt = Date.now(); return result;
   }
   function unmark() { if (focused) focused.removeAttribute('data-lantern-tv-focus'); }
   function current() { return focused && valid(focused) ? focused : null; }
@@ -167,8 +195,9 @@
   function scrollByAt(dx,dy,x,y,force) {
     var v = viewport(), px = v.left+Math.max(0.01,Math.min(0.99,x))*v.width;
     var py = v.top+Math.max(0.01,Math.min(0.99,y))*v.height;
-    var start = deepHit(px,py), opaque = !!(start && /^(IFRAME|FRAME)$/.test(start.tagName));
-    if (force && documentScroll(document,dx,dy)) return {moved:true,opaque:false};
+    var start = deepHit(px,py), opaque = !!(start && /^(IFRAME|FRAME)$/.test(start.tagName)), modal=activeModal();
+    if (modal && !contains(modal,start))start=modal;
+    if (force && !modal && documentScroll(document,dx,dy)) return {moved:true,opaque:false};
     for (var p = start, i = 0; p && i < 80; p = parent(p),i++) {
       var doc = p.ownerDocument, css = owner(p).getComputedStyle(p);
       if (p === doc.documentElement || p === doc.body) {
@@ -178,8 +207,9 @@
         var sy = dy && /(auto|scroll|overlay)/.test(css.overflowY) && p.scrollHeight>p.clientHeight+1;
         if ((sx || sy) && moveNode(p,sx ? dx : 0,sy ? dy : 0)) return {moved:true,opaque:opaque};
       }
+      if(p===modal)return {moved:false,opaque:opaque};
     }
-    return {moved:documentScroll(document,dx,dy),opaque:opaque};
+    return {moved:!modal && documentScroll(document,dx,dy),opaque:opaque};
   }
   function remoteScroll(dx,dy,x,y,force) {
     var v = viewport(); return scrollByAt(dx*v.width,dy*v.height,x,y,force);
@@ -196,22 +226,24 @@
     // A popup or manual scroll can make the previous target unreachable.
     // Start again among visible controls instead of navigating behind it.
     if (active && !hitPoint(active)) active = null;
-    var from = active && rect(active), horizontal = direction==='left' || direction==='right';
+    var fromBox = active && clipped(active), from = fromBox, horizontal = direction==='left' || direction==='right';
     for (var i = 0; i < items.length; i++) {
       var e = items[i]; if (e===active || (active && (contains(e,active) || contains(active,e)))) continue;
-      var to = rect(e), pt = hitPoint(e);
-      if (clipped(e) && !pt) continue;
+      var to = rect(e), toBox = clipped(e), pt = hitPoint(e);
+      if (toBox && !pt) continue;
       var value;
       if (!from) {
         if (!pt) continue;
         value = Math.max(0,to.top-v.top)*v.width+Math.max(0,to.left-v.left);
       } else {
         var fx=(from.left+from.right)/2, fy=(from.top+from.bottom)/2;
-        var tx=(to.left+to.right)/2, ty=(to.top+to.bottom)/2;
+        var box = toBox, tx=box ? (box.left+box.right)/2 : (to.left+to.right)/2,
+            ty=box ? (box.top+box.bottom)/2 : (to.top+to.bottom)/2;
         var forward=direction==='left' ? fx-tx : direction==='right' ? tx-fx : direction==='up' ? fy-ty : ty-fy;
         if (forward<3) continue;
         var cross=horizontal ? Math.abs(ty-fy) : Math.abs(tx-fx);
-        var overlap=horizontal ? to.bottom>from.top && to.top<from.bottom : to.right>from.left && to.left<from.right;
+        var geom = box || to;
+        var overlap=horizontal ? geom.bottom>from.top && geom.top<from.bottom : geom.right>from.left && geom.left<from.right;
         value=forward+cross*2.5+(overlap ? 0 : 180);
       }
       if (pt && value<score) { score=value; best=e; }
@@ -234,11 +266,92 @@
     var r=clipped(active),v=viewport(); if (!r) return null;
     return {left:(r.left-v.left)/v.width,top:(r.top-v.top)/v.height,right:(r.right-v.left)/v.width,bottom:(r.bottom-v.top)/v.height};
   }
-  function setEnabled(value) {
+  function activation() {
+    var e=current(), pt=point(); if (!e || !pt) return null;
+    controlTarget=e;
+    var label=e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('placeholder') || '';
+    var result={kind:'touch',point:pt,label:label.slice(0,100)};
+    if (e.tagName === 'SELECT') {
+      result.kind='select'; result.multiple=e.multiple; result.options=[];
+      for (var i=0;i<e.options.length && i<1000;i++) {
+        var o=e.options[i]; result.options.push({index:i,label:o.text.slice(0,200),selected:o.selected,
+          disabled:!!(o.disabled || (o.parentElement && o.parentElement.disabled))});
+      }
+    } else if (e.tagName === 'INPUT' && e.type === 'range') {
+      result.kind='range'; result.value=e.value; result.min=e.min || '0'; result.max=e.max || '100'; result.step=e.step || '1';
+    } else if (/^(VIDEO|AUDIO)$/.test(e.tagName)) {
+      result.kind='media';result.paused=e.paused;result.muted=e.muted;result.time=isFinite(e.currentTime)?e.currentTime:0;
+      result.duration=isFinite(e.duration)?e.duration:0;result.video=e.tagName==='VIDEO';
+    } else if (e.tagName==='TEXTAREA' || (e.tagName==='INPUT' && /^(text|search|email|url|tel|password|number)$/.test(e.type))) {
+      result.kind='text';result.value=e.value;result.type=e.type || 'text';result.multiline=e.tagName==='TEXTAREA';
+      result.maxLength=e.maxLength;result.readOnly=e.readOnly;
+    }
+    return result;
+  }
+  function fire(e,name) {
+    var event=e.ownerDocument.createEvent('Event'); event.initEvent(name,true,false);e.dispatchEvent(event);
+  }
+  function setValue(value) {
+    var e=controlTarget;if (!valid(e) || !hitPoint(e) || e.readOnly || !/^(INPUT|TEXTAREA)$/.test(e.tagName)) return false;
+    var w=owner(e),proto=e.tagName==='TEXTAREA'?w.HTMLTextAreaElement.prototype:w.HTMLInputElement.prototype;
+    var descriptor=Object.getOwnPropertyDescriptor(proto,'value');
+    if (descriptor && descriptor.set) descriptor.set.call(e,String(value)); else e.value=String(value);
+    fire(e,'input');fire(e,'change');return true;
+  }
+  function setSelect(indices) {
+    var e=controlTarget;if (!valid(e) || e.tagName!=='SELECT' || !hitPoint(e)) return false;
+    for (var i=0;i<e.options.length;i++) {
+      if (indices.indexOf(i)>=0 && !e.options[i].selected && (e.options[i].disabled || (e.options[i].parentElement && e.options[i].parentElement.disabled))) return false;
+    }
+    for (var j=0;j<e.options.length;j++) e.options[j].selected=indices.indexOf(j)>=0;
+    fire(e,'input');fire(e,'change');return true;
+  }
+  function media(action,amount) {
+    var e=controlTarget;if (!valid(e) || !/^(VIDEO|AUDIO)$/.test(e.tagName) || !hitPoint(e)) return false;
+    try {
+      if (action==='play') { var promise=e.play();if(promise && promise.catch)promise.catch(function(){}); }
+      else if (action==='pause') e.pause();
+      else if (action==='mute') e.muted=!e.muted;
+      else if (action==='seek' && isFinite(e.duration) && e.duration>0) e.currentTime=Math.max(0,Math.min(e.duration,e.currentTime+amount));
+      else if (action==='position' && isFinite(e.duration) && e.duration>0) e.currentTime=Math.max(0,Math.min(e.duration,amount));
+      else if (action==='controls') { e.controls=true; return true; }
+      else return false;
+      return true;
+    } catch (ignored) { return false; }
+  }
+  function mediaState() {
+    var e=controlTarget;if (!valid(e) || !/^(VIDEO|AUDIO)$/.test(e.tagName)) return null;
+    return {kind:'media',paused:e.paused,muted:e.muted,time:isFinite(e.currentTime)?e.currentTime:0,
+      duration:isFinite(e.duration)?e.duration:0,video:e.tagName==='VIDEO'};
+  }
+  function cancelMediaPlay() {
+    if (!pendingMediaPlay) return;
+    try { pendingMediaPlay.element.removeEventListener('click',pendingMediaPlay.listener,true); } catch (ignored) {}
+    pendingMediaPlay=null;
+  }
+  function prepareMediaPlay() {
+    cancelMediaPlay();
+    var e=controlTarget,pt=e && hitPoint(e);if(!valid(e)||!/^(VIDEO|AUDIO)$/.test(e.tagName)||!pt)return null;
+    var listener=function(event) {
+      if(!event.isTrusted)return;
+      var path=event.composedPath?event.composedPath():null;
+      if(path ? path.indexOf(e)<0 : event.target!==e)return;
+      cancelMediaPlay();
+      if(!valid(e)||controlTarget!==e)return;
+      try { var promise=e.play();if(promise&&promise.catch)promise.catch(function(){}); } catch(ignored) {}
+    };
+    pendingMediaPlay={element:e,listener:listener};
+    e.addEventListener('click',listener,true);
+    var v=viewport();return {x:(pt.x-v.left)/v.width,y:(pt.y-v.top)/v.height};
+  }
+  function setEnabled(value, useNativeFrame) {
+    if (useNativeFrame !== undefined && nativeFrame !== !!useNativeFrame) {
+      nativeFrame=!!useNativeFrame;for(var n=0;n<styled.length;n++)styled[n].style.textContent=focusStyle();
+    }
     enabled=!!value;
     if (enabled) styleRoot(document);
     else {
-      unmark();focused=null;
+      unmark();focused=null;controlTarget=null;
       for (var i=0;i<styled.length;i++) {
         var s=styled[i];if (s.style.parentNode) s.style.parentNode.removeChild(s.style);
         var added=s.root.querySelectorAll('[data-lantern-tv-tabindex="added"]');
@@ -256,5 +369,9 @@
   }
   document.addEventListener('touchstart',pointerSelection,true);
   document.addEventListener('mousedown',pointerSelection,true);
-  window.__lanternTvFocusV1={setEnabled:setEnabled,move:move,point:point,bounds:bounds,remoteScroll:remoteScroll,scrollByAt:scrollByAt};
+  document.addEventListener('focusin',pointerSelection,true);
+  if (window.MutationObserver && document.documentElement) new MutationObserver(function(){cachedAt=0;}).observe(document.documentElement,{childList:true,subtree:true});
+  window.__lanternTvFocusV1={setEnabled:setEnabled,move:move,point:point,bounds:bounds,activation:activation,
+    setValue:setValue,setSelect:setSelect,media:media,mediaState:mediaState,prepareMediaPlay:prepareMediaPlay,
+    cancelMediaPlay:cancelMediaPlay,remoteScroll:remoteScroll,scrollByAt:scrollByAt};
 })();
