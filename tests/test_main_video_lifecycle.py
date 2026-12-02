@@ -98,7 +98,7 @@ public final class MainVideoLifecycleHostTest {
         RemoteWebView web, videoOwner;
         WebPopupController popups;
         PhoneRemoteServer phoneRemoteServer; HttpURLConnection activeDownload; ValueCallback<Uri[]> uploadCallback;
-        final Executor io = new Executor(); boolean multiWindowStashed; int proxyGeneration;
+        final Executor io = new Executor(); int proxyGeneration;
         View customVideo;
         WebChromeClient.CustomViewCallback videoCallback;
         boolean destroyed, hidingVideo, homeVisible, proxyReady = true, failEmpty, runtimeFailure; Runnable emptyHook;
@@ -347,7 +347,7 @@ public final class MainVideoLifecycleHostTest {
                                             "input", "loading", "pause", "detach", "chrome", "client", "destroy"}) {
                 Main h = new Main(); RemoteWebView main = h.installMain(); Popup p = h.popup(); RemoteWebView child = p.install();
                 PhoneRemoteServer server = new PhoneRemoteServer(); HttpURLConnection transfer = new HttpURLConnection();
-                h.phoneRemoteServer = server; h.activeDownload = transfer; h.multiWindowStashed = true;
+                h.phoneRemoteServer = server; h.activeDownload = transfer;
                 h.runtimeFailure = runtime; main.runtimeFailure = runtime; h.io.runtimeFailure = runtime;
                 server.runtimeFailure = runtime; transfer.runtimeFailure = runtime; h.pageArea.runtimeFailure = runtime;
                 final int[] calls = {0, 0};
@@ -369,7 +369,7 @@ public final class MainVideoLifecycleHostTest {
                 check(main.releases.size() == 6 && h.pageArea.removes >= 1, "activity attempts every main release step despite " + step);
                 check(calls[0] == 1 && calls[1] == 1 && h.customVideo == null && !h.hidingVideo, "activity callbacks bounded and fullscreen cleared despite " + step);
                 check(h.io.shutdowns == 1 && server.closes == 1 && transfer.disconnects == 1, "activity background resources each attempted once despite " + step);
-                check(h.superDestroys == 1 && !h.multiWindowStashed && h.proxyGeneration == 1, "activity teardown and superclass invoked once despite " + step);
+                check(h.superDestroys == 1 && h.proxyGeneration == 1, "activity teardown and superclass invoked once despite " + step);
             }
         }
     }

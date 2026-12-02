@@ -10,6 +10,7 @@ TOP = {'.gitignore', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
        'CHANGELOG.md', 'toolchain.txt', 'build.gradle', 'settings.gradle', 'gradle.properties'}
 FOLDERS = ('app/src', 'shared/src', 'proxy/src', 'scripts', 'tests')
 PUBLIC_DOCS = ('README.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md', 'docs/QA.md',
+               'docs/MEDIA-RELIABILITY.md',
                'docs/TESTS.md', 'docs/RUNTIME-TESTS.md', 'docs/runtime-api30-results.json',
                'docs/GOOGLE-SYNC.md', 'docs/UPGRADING.md', 'docs/PC-CAST.md', 'proxy/README.md',
                'docs/BROWSER-FEATURES.md', 'docs/FLCLASH-NETWORK.md',
@@ -18,7 +19,7 @@ PUBLIC_DOC_DIRS = ('docs/screenshots',)
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--version', default='1.3.6')
+    parser.add_argument('--version', default='1.3.7')
     args = parser.parse_args()
     files = [ROOT / name for name in TOP if (ROOT / name).is_file()]
     if (ROOT / 'app/build.gradle').is_file(): files.append(ROOT / 'app/build.gradle')

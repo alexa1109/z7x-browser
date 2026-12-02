@@ -68,11 +68,11 @@ foreach ($test in @('UrlUtilsTest', 'com.lantern.tvbrowser.BrowserTabsTest', 'co
 # doubles. They do not establish Android rendering or device codec behavior.
 foreach ($test in @(
     'tests/test_main_video_lifecycle.py',
-    'tests/test_multiwindow_video_lifecycle.py',
-    'tests/test_multiwindow_handoff.py',
-    'tests/test_multiwindow_failure_lifecycle.py',
+    'tests/test_tab_page_lifecycle.py',
     'tests/test_remote_webview_lifecycle.py',
-    'scripts/popup-menu-paging-host-test.py'
+    'scripts/popup-menu-paging-host-test.py',
+    'scripts/page-scroll-dispatch-host-test.py',
+    'scripts/popup-navigation-default-host-test.py'
 )) {
     & $Python '-B' '-X' 'utf8' (Join-Path $projectRoot $test)
     if ($LASTEXITCODE -ne 0) { throw "$test failed with exit code $LASTEXITCODE" }

@@ -229,6 +229,112 @@ def acknowledge_only(observation):
     return observation['button_count'] == 1 and observation['buttons'][0]['is_ack']
 
 
+def await_http_recovery(read_metrics, read_ui, observation, *, now=None, sleep=None):
+    """Require two fresh native confirmations within the original total budget.
+
+    The caller supplies native-only nodes. Observations retain only counts,
+    booleans and elapsed time, never arbitrary hierarchy text or URLs.
+    """
+    now, sleep = now or time.monotonic, sleep or time.sleep
+    started = now()
+    deadline = started + 15
+    observation.update({'result': 'FAIL', 'budget_seconds': 15,
+                        'required_consecutive_reads': 2, 'ui_reads': 0,
+                        'telemetry_received': False, 'consecutive_valid_reads': 0,
+                        'observations': [], 'omitted_observations': 0})
+    while now() < deadline:
+        received = read_metrics()
+        if received:
+            observation['telemetry_received'] = True
+            nodes = read_ui()
+            completed = now()
+            dialogs = sum(n.get('resource-id', '').endswith('/alertTitle') for n in nodes)
+            direct = sum(DIRECT_STATUS in n.get('text', '') for n in nodes)
+            in_budget = completed < deadline
+            valid = not dialogs and bool(direct) and in_budget
+            consecutive = observation['consecutive_valid_reads'] + 1 if valid else 0
+            observation['ui_reads'] += 1
+            observation['consecutive_valid_reads'] = consecutive
+            sample = {'elapsed_seconds': round(completed - started, 3),
+                      'telemetry_count': received, 'native_dialog_count': dialogs,
+                      'direct_status_node_count': direct, 'within_budget': in_budget,
+                      'consecutive_valid_reads': consecutive}
+            if len(observation['observations']) < 32:
+                observation['observations'].append(sample)
+            else:
+                observation['omitted_observations'] += 1
+            if dialogs:
+                raise AssertionError('Unexpected native dialog obscures owned HTTP recovery')
+            if not in_budget:
+                break
+            if consecutive >= 2:
+                observation['result'] = 'PASS'
+                return
+        remaining = deadline - now()
+        if remaining > 0:
+            sleep(min(.1, remaining))
+    if not observation['telemetry_received']:
+        raise AssertionError('Owned HTTP fixture did not render and execute its recovery telemetry')
+    raise AssertionError('Native direct-network status was not confirmed twice within the recovery budget')
+
+
+def recovery_wait_self_test():
+    """Pure host checks: fake clock/readers, with no device or network access."""
+    direct = ET.Element('node', {'text': DIRECT_STATUS})
+    missing = ET.Element('node', {'text': 'host fixture pending'})
+    dialog = ET.Element('node', {'resource-id': 'android:id/alertTitle'})
+
+    def scenario(reads, *, expected, metrics=True, elapsed_per_read=0):
+        clock, calls, observation = [0.0], [0], {}
+
+        def read_ui():
+            index = min(calls[0], len(reads) - 1)
+            calls[0] += 1
+            clock[0] += elapsed_per_read
+            return reads[index]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        try:
+            await_http_recovery(lambda: int(metrics), read_ui, observation,
+                                now=lambda: clock[0], sleep=sleep)
+        except AssertionError:
+            if expected:
+                raise AssertionError('Host recovery wait rejected an expected valid sequence') from None
+        else:
+            if not expected:
+                raise AssertionError('Host recovery wait accepted an invalid or late sequence')
+        if (observation['result'] == 'PASS') != expected:
+            raise AssertionError('Host recovery result does not match its terminal verdict')
+        serialized = json.dumps(observation)
+        if DIRECT_STATUS in serialized or 'host fixture pending' in serialized or 'http' in serialized:
+            raise AssertionError('Host recovery observations retained arbitrary UI text or URLs')
+        return observation, calls[0]
+
+    observation, count = scenario([[direct]], expected=True)
+    if count != 2 or observation['consecutive_valid_reads'] != 2:
+        raise AssertionError('Host recovery did not require two independent UI calls')
+    observation, count = scenario([[missing], [direct]], expected=True)
+    if count != 3:
+        raise AssertionError('Host recovery did not wait past a transient missing status')
+    observation, count = scenario([[direct], [missing], [direct]], expected=True)
+    if count != 4:
+        raise AssertionError('Host recovery did not reset consecutive confirmations after a mismatch')
+    observation, count = scenario([[missing]], expected=False)
+    if not observation['omitted_observations'] or len(observation['observations']) != 32:
+        raise AssertionError('Host recovery observations are not bounded')
+    observation, count = scenario([[direct]], expected=False, metrics=False)
+    if count != 0:
+        raise AssertionError('Host recovery read UI without fresh owned HTTP telemetry')
+    scenario([[direct, dialog]], expected=False)
+    scenario([[direct]], expected=False, elapsed_per_read=7.5)
+    scenario([[direct]], expected=False, elapsed_per_read=15)
+    web = ET.Element('node', {'class': 'android.webkit.WebView'})
+    web.append(direct)
+    scenario([native_nodes(web)], expected=False)
+
+
 def button_filter_self_test():
     panel = ET.Element('node', {'class': 'android.widget.LinearLayout',
                               'resource-id': 'android:id/buttonPanel'})
@@ -303,19 +409,14 @@ def main():
 
     def control(marker):
         open_url('http://127.0.0.1:' + str(fixture.http.server_port) + '/control-' + marker)
-        end = time.monotonic() + 15
-        while time.monotonic() < end:
+        observation = {'phase': marker}
+        result.setdefault('http_recovery_observations', []).append(observation)
+
+        def read_metrics():
             with fixture.lock:
-                received = fixture.metrics.get(marker, 0)
-            if received:
-                nodes = ui()
-                if dialog_titles(nodes):
-                    raise AssertionError('Unexpected native dialog obscures owned HTTP recovery')
-                if not any(DIRECT_STATUS in n.get('text', '') for n in nodes):
-                    raise AssertionError('Native direct-network status was not confirmed after recovery')
-                return
-            time.sleep(.1)
-        raise AssertionError('Owned HTTP fixture did not render and execute its recovery telemetry')
+                return fixture.metrics.get(marker, 0)
+
+        await_http_recovery(read_metrics, ui, observation)
 
     def passed(name):
         result['checks'].append(name)
@@ -325,6 +426,8 @@ def main():
         if args.host_self_test:
             button_filter_self_test()
             passed('native dialog filter excludes buttonPanel/non-Button nodes and rejects extra, wrong or absent actions')
+            recovery_wait_self_test()
+            passed('HTTP recovery requires telemetry and two fresh native confirmations before the total deadline')
             fixture = Fixture(datetime.now(timezone.utc))
             fixture.self_test()
             passed('host fixtures reject verified TLS, accept only controlled test-client TLS, and have correct dates')

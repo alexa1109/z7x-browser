@@ -1,5 +1,82 @@
 # 自动化测试
 
+<a id="fix-137-20261202"></a>
+## 2026-12-02 · 1.3.7 / code 18 冻结证据：PARTIAL_WITH_RETAINED_FAILURES
+
+本版移除四窗口生产功能和专用分支，保留单窗、普通标签、弹窗、共享设置与分页。以下报告均按当前候选及各自范围绑定，不继承旧包通过项，不把移除四窗视为媒体修复成功。原始报告仅随私有交接保存；公开文件名 / 相对路径和原始字节 SHA-256 用于核对，不代表原始报告公开上传。
+
+### 候选、宿主与最终聚合
+
+`dist/Z7X-Browser-v1.3.7.apk` 为 140270 bytes，SHA-256 `2a1b15bad2661ccd5eeec878ec05b99841d7162e37dd9e0dd76af0397d8e620d`，原签名连续性已核对。本轮分发产物及八份安装 pull APK 复核一致（模拟器 r1 / r2 / r3 / r4 / r5，实机 r1 / r2 / r3）；较早结构化绑定收据只包含其当时三份 pull，不能说该旧快照覆盖全部八份。原构建进程 exit=null / UNKNOWN；日志成功标记和产物校验不能推定进程 exit 0。
+
+最终宿主 r3 三个入口均 exit 0 / PASS：`scripts/test.ps1` 实跑 8 个 Java 主类和 6 组 Python 生命周期；native-entry 为 12，phone-only 为 14 项正式测试，不将较早 26 个审阅场景当作该测试数量。普通标签生命周期 `tests/test_tab_page_lifecycle.py` 覆盖 7 个实际生产方法、9 场景 / 50 检查 / 8 个实际源码负对照，共享分页 `scripts/page-scroll-dispatch-host-test.py` 保留独立回归。host-only 不能代替设备或真实网络。
+
+最终独立聚合：19 次正式尝试为 13 PASS / 6 FAIL / 185 条检查；14 个最新环境 / 任务范围为 13 PASS / 1 FAIL / 166 条检查，唯一最新 FAIL 为实机 full-controls r1。phone-only 独立分组，不替代 full-controls。这些是记录条数，不是唯一覆盖率 / 全量验收。模拟器 r5 widgets 24 + remote 22 + controls 13 共 59 条 PASS 检查，controls 另有 SKIP 1，计划项完成且无活动任务。
+
+| 绑定 / 聚合 / 决策私有报告 | 结果和范围 | 原始字节 SHA-256 |
+| --- | --- | --- |
+| build/private/repair/regression137-independent-review-r1.json | 19 次正式尝试：13 PASS / 6 FAIL / 185 条检查；14 个最新环境/任务范围：13 PASS / 1 FAIL / 166 条检查 | 6dd9fc446db895b39a8ef4c0f5aec232cdda9bc8b02584f9ceee1367d47f4d07 |
+| build/private/repair/regression137-emulator-r5-final-audit.json | 模拟器 r5 控件24、遥控22、完整浏览控制13条检查通过；完整控制另有 SKIP 1 | a39208d510a59e77f5fbb9f3ad578339215338794a121bbfecc178588d06c383 |
+| build/private/repair/regression137-emulator-r5.json | 最终模拟器队列 PASS，计划项完成，无活动任务 | 117dfd778badb1eac18e130cb86307033848b984894e0dbe436218b6239ae13c |
+| build/private/repair/host-final137-r3-outcome.json | 三个宿主入口均 exit 0 / PASS：统一入口、native-entry 12、phone-only 14 | af3375abe0eb738b09ffb367dd92f8900aab9506d5891ac05e290d2954d326d3 |
+| build/private/repair/candidate137-build-host-apk-signature-install-binding-20261202-r1.json | 候选、原签名与该收据时点三份安装 pull 绑定；原构建进程 exit 为 null / UNKNOWN | 43282a148b90d2a9177465c14fca593dd6778df26e71367c4dd36009c8fc2dfd |
+| build/private/repair/regression137-physical-phone-only-r3-audit.json | 实机 phone-only 6 条 fresh 检查及七步清理；不继承完整控制检查 | b3681dbeaaca74a2b1c55ba490948a84599216c240ffc06f53f12251b62fafd9 |
+| build/private/repair/regression137-physical-r3-audit.json | 实机 r3 phone-only 6 / remote 22；分别限定范围 | 86efce0f3a67cd83286fb1d2cdca3809398ab5e01e885802c27e51b0f682326c |
+| build/private/repair/physical137-cleanup-power-independent-review-20261202-r4.json | 实机定向清理与电源审计；sleep 输入成功，后置状态不可验证 | b720e3c07c75e0ac1284f0dd81d9a568eda26d67c58de2bc8d66f505c96492e4 |
+| build/private/repair/historical-raw-evidence-recovery-20261202-r1.json | 历史19份缺口中精确恢复2份原始字节，当前剩余17份未找到 | d8d78d53366ab7c32e291eb15a9d74b9ee90b6ea32713c02bf45f6e8f0d4056a |
+| build/private/repair/historical-raw-evidence-recovery-independent-review-20261202-r1.json | 两份恢复字节的源切片、预期 SHA、JSON 与稳定性独立复核通过 | c78c311f78d46881bf63f92e4ec3beb9fd95d7cdec5352be8abe58ceaf9b24ef |
+| build/private/repair/supplemental-official-research-20261202-r4-CORRECTION.json | 撤回 r3 官方网页读取成功说法：工具结果空白，无可核对正文及来源 ID | 5aab8c1c9b5cad1232598d54f61268e8ae6bd16f18f057e93c935a7caec78d10 |
+| build/device-checks/repair136-day-newapk-physical-entry-r1-four-window-result.json | 旧生产实机四路 FAIL；局部正常退出与回放不覆盖四路失败 | d3530f9bb61e8c248c4b2959940ab164ecccdcdf4b048c7c01a8b3a13291646d |
+| build/private/codec-probe/physical-long-cold-r4report.json | 旧独立 framework 长素材 driver PASS / media FAIL；无循环，其他三路推进 | 88ebdb1f480eb32f60953741c36c0f7cc0c2e4a535594f2481bce7108f815d9f |
+| build/private/native-codec-probe/native-vendor-long-cold-r2-result.json | 同次启动的 native 四路失败；render / stopFailed 保留，其他三路真实输出 / GL 推进 | 08b1c75c2d48418cea9e3f66d6ebce03d06fe2a963f998dce002c2273f0c6062 |
+
+### 全部 19 次正式设备尝试
+
+下表文件均位于 `build/device-checks/`，统一前缀 `repair137-`、后缀 `-result.json`。检查数按报告 checks 长度原样记录，FAIL 中的记录并不表示整套通过，零条也不是未执行 / 无错误证明。
+
+| 文件名中段 | 终态 | 检查记录数 | 原始字节 SHA-256 |
+| --- | --- | --- | --- |
+| emulator-common-r1-common-features | PASS | 8 | f5de03e1eb5530e8f1d270f78edc57a5f2433be138f6289a265816251d09883e |
+| emulator-certificate-r1-certificate | FAIL | 5 | 72eb4242127ab16555f6dd614cf333bc0d26b9fefb94985a01d51cfd7cba0cdb |
+| emulator-certificate-r2-certificate | PASS | 6 | c3816d58d3ee6606a9c3ffa1b41ed3f5a2c758369857cb07171d41ed72067c0e |
+| emulator-certificate-context-r2-certificate-context | PASS | 5 | e5880f3ca34bbf28ac8941be5ee1156ae427c2ffb8c89af8b05b338b34c805b1 |
+| emulator-google-config-r2-google-config | PASS | 7 | 5ed51a1dc4b13a05ad08089799ab80e5e695dca35ec9312a01863a7482826a47 |
+| emulator-tabs-r2-tabs | PASS | 8 | 2d8132ceaca030b058e21f2f86bc8f745fb762c864a3bb14b3e5bf8238da3d8d |
+| emulator-navigation-r3-navigation-state | PASS | 5 | 468f945149cff1e716d934b252caa008ff9d4c1c845f394fce519ff5010b5e98 |
+| emulator-controls-r2-browser-controls | FAIL | 4 | 5d5c3d28cd4aa3fe8fc2ab3be26a586d8a8b084f17e740e69498a19352511007 |
+| emulator-widgets-r3-widgets | FAIL | 10 | d60d6bbc6298ec164f0787b250134ebd5bfb3272ce258e9e72c99eb5e1b49ef0 |
+| emulator-widgets-r4-widgets | FAIL | 0 | aea5cb23daaca23c3506baf54c0850bd99cdb4e8dd887da0363af21e9f6573fe |
+| emulator-widgets-r5-widgets | PASS | 24 | 21fcb1db00d8f31d5a21547f3dd81bd6c886741247870f3484ea90bfdb4ffaee |
+| emulator-remote-r5-remote-navigation | PASS | 22 | e53e7d399ca7f58a3fa83de4029e13bfe9305c97a256afb0a4a2d38bb8e60b34 |
+| emulator-controls-r5-browser-controls | PASS | 13 | 734cc7f4c7da8fb51bdd2a61450634333f3a63b973c689efc724ab13bdd66c39 |
+| physical-controls-r1-browser-controls | FAIL | 11 | 9bda8e3c9ff2750454f8d7fa73dadfc9e5d0c90593376952c8f7d087f1503fb7 |
+| physical-navigation-r2-navigation-state | PASS | 5 | 458726639819a1f3aa7949716c460259396f7040e58fea71005b14f34cdcf718 |
+| physical-widgets-r2-widgets | PASS | 24 | a8538ea8137ef76e84067d1b51137e8cc8fc2de7a5438419fb272de173f1c0dc |
+| physical-remote-r2-remote-navigation | FAIL | 0 | f5114ad1518ef7b8b34217f9fa631e4c45d561ba7f4da7e64a3dafe58a247358 |
+| physical-phone-only-r3-browser-controls | PASS | 6 | ab0ef95ddd7ba94fff3c83930dfcdf7fa41d9d93c11551784558eaa1552fe7e4 |
+| physical-remote-r3-remote-navigation | PASS | 22 | 6b03a75e2d94a686b864a49c487644514c96554b4c606df56c175a70279c1c77 |
+
+### 范围、历史失败与清理解释
+
+- certificate r1 FAIL 保留；后续有界 fresh-read 恢复驱动后的 r2 PASS 独立成立。tabs r2 恢复原活动标签数 1 / selected 0，但最近关闭项有意成为 QA B，不是全部数据恢复。
+- 模拟器 controls r2 首字符预期长度 1 / 实际 0，未执行 Save，根因未知；旧 URL 标记只证明调度 / 打开窗口，不是精确 URL 恢复。widgets r3 socket 10055 后只有模式恢复，reverse / UI 清理不完整，完整清理 UNKNOWN；r4 daemon 握手失败为环境阻塞，不认定产品缺陷。
+- 实机 controls r1 的 11 条为 10 业务 + 1 清理，FAIL 在 exec-out cat，不是已证实的监听关闭断言失败。布局 / 标签 / 快捷基线只是部分恢复，原 URL / 主页精确恢复未证明。实机 remote r2 为 ADB input.keyevent 返回 1，不能唯一归因 10055 或产品，模式恢复不等于全部清理。
+- ADB 数字主机 r2 自动启动 10061；r3 清除 socket 环境并显式端口 5038 start-server 后成功，只是该实验结果，不证明泄漏或唯一根因修复。
+- 模拟器 full-controls r5 为 13 条 fresh 记录（12 业务 + 1 清理），无继承检查；已有标签切换 SKIP 1，原因是单标签或非 fixture 用户标签。为保护最近关闭数据，排除标签新建 / 关闭。清理记录确认生成快捷入口删除且原标签 / 排序一致、布局 / 选中标签恢复、所建手机 session native-disabled / 监听关闭 / session 停止确认，新增崩溃 0，cleanup_in_progress=false。
+- r5 initial_address_reopened 只证明重开发送，不是两次精确原地址回读或完整页面状态恢复；报告没有 cleanup_errors 字段，缺失不能等同空数组。full-controls 对关闭监听的失败探针允许较宽 OSError / HTTPException，弱于 phone-only 窄异常允许列表；没有 phone-only 七步清理或两次精确地址证明。
+- 实机 phone-only r3 的 6 条为 5 条 fresh 手机业务 + 无新增崩溃，明确排除 tabs / layout / shortcut CRUD，不继承完整控制检查。七个显式清理步骤 PASS，native-disabled / 窄列表监听关闭确认，初始原生地址两次精确回读；不恢复原滚动 / 历史。使用 ADB forward，不是实际手机 Wi-Fi。remote r3 22 条独立成立。
+- 最终电源审计前原生主页两次读回；两个 codec QA 包实际卸载，另两个本已不存在，之后四个均不存在。五个 UI 路径原来就不存在，不是五次删除；forward / reverse 空只针对自有 QA。reboot -p / svc power shutdown 为 129 / 137，之后仍成功读到 Awake / Display ON；sleep keyevent 223 返回 0，后置读状态失败 / 空 / 连接关闭，sleep 后关屏、睡眠及完整断电未验证。
+
+### 历史原始字节恢复与研究纠正
+
+原冻结审计的 19 份历史原始报告缺口保持不变。本轮从有界已扫描材料中恢复其中两份精确原始字节，独立核对源切片、预期 SHA、JSON 与稳定性，当前剩余 17 份未找到。恢复后的两个原始字节 SHA-256 为 `012909a69c1639a7694a90ad5502edd0b0e056b25bd6ababc56065b8c160b989` 和 `aeb6476150652d374cead75dbe21caba698bbae0a5ed17db9168f2955d2522ba`。未恢复原文件系统元数据；未找到不等于物理不可恢复，也不使其余 17 份可恢复。不因这两份恢复就推导全面清理许可；旧历史的 19 份措辞保留各自时点。
+
+官方开发者站最初直接超时记录保留。AOSP 官方源码镜像 Android 9 tag android-9.0.0_r1 的已保存正文支持“并发上限提示依赖资源、WebView 暂停为尽力而为、destroy 非同步 codec 释放验收依据”的边界。后续 r3 声称官方网页读取成功，因工具结果空白且无可验证正文 / 来源 ID，由 r4 CORRECTION 明确撤回。上游 #8987 / #9630 只按已保存文本 / 评论审阅，#9630 不作为维护者针对本机的诊断或修复。
+
+native 对照与 framework 为同次启动，render / stopFailed 和其他三路真实输出 / GL 推进分别保留；released / fresh 不抹去失败。AVC 查询 vendor-only / 无 Google 名称不证明所有软件 codec 不存在或固定三路上限，具体根因仍未知。
+
+真实账号 / Drive、真实手机 Wi-Fi、全部订阅节点和自然更新周期、公共站点、DRM、高码率与长期稳定均不在已完成全面验收范围。本文仅记录本轮验收 / 冻结，上传与恢复另以实际收据确认。未宣称全面稳定或稳定 Release。以下旧版 FAIL / UNKNOWN 和原始记录原样保留。
+
 <a id="fix-136-20261201"></a>
 ## 2026-12-01 · 1.3.6 / code 17 进度证据：IN_PROGRESS_WITH_KNOWN_FAILURE
 
@@ -92,7 +169,7 @@ physical-entry-r1 的四个页面均分别加载并在真实手势后开始播�
 
 2026-12-02 的只读恢复核查对当前 `build` 与外部交接目录中的 165 份 JSON、6 份现存 ZIP 按原始字节 SHA-256 比对，包含夜间 / 上午检查点和最终增量的 DPAPI 解密、元数据哈希及 ZIP CRC 核验。19 份较早报告（`poster-compatibility-evidence.json` 与 18 份 `final-20261201-*`）均未在已扫描材料中找到同哈希副本，结论为 `HISTORICAL_EVIDENCE_RECOVERY_GAP`。该缺口早于上午文档修改；历史报告路径 / 哈希和冻结结论保留，但不能作为原始字节可恢复凭证。此结论仅限现存已扫描材料，不证明物理磁盘不可恢复，也不判断未取得的远端 / 私有归档。
 
-脱敏逐项清单位于 `F:/z7x-browser-handoff-20261201/historical-evidence-recoverability-20261202.json`，SHA-256 为 `1f5f16d887c9447bd7a6d3bc8338551074fa14298920ba0bd3b2d73a0a5a8da8`。此前恢复清理收据记录四个旧备份目录已删除、历史未提交备份内容未逐项证明上传；核查时这四个路径均不存在，不以该收据反推某一报告的删除原因。
+脱敏逐项清单位于 `historical-evidence-recoverability-20261202.json`，SHA-256 为 `1f5f16d887c9447bd7a6d3bc8338551074fa14298920ba0bd3b2d73a0a5a8da8`。此前恢复清理收据记录四个旧备份目录已删除、历史未提交备份内容未逐项证明上传；核查时这四个路径均不存在，不以该收据反推某一报告的删除原因。
 
 本轮上午检查点已独立读回 138 份源码、119 份加密私有证据及 Git bundle，与上述早期证据缺口分开记录，未发现本轮已保全部分丢失。上午文档变更和检查点后的新报告仍需最终增量保存。该历史恢复缺口阻止最终删除；当前工作树与签名恢复材料保留，不声明项目已清理或全部历史原始证据可恢复。
 
@@ -638,7 +715,6 @@ SubscriptionLink: 29 checks passed
 ```powershell
 python scripts/navigation-browser-test.py --output navigation-local.json
 python scripts/widgets-smoke.py --serial emulator-5584 --output-prefix widgets-
-python scripts/four-window-smoke.py --serial emulator-5584
 python scripts/remote-navigation-smoke.py --serial emulator-5584
 python scripts/navigation-state-smoke.py --serial emulator-5584 --output-prefix navigation-state-
 python scripts/browser-controls-smoke.py --serial emulator-5584 --output-prefix browser-controls-
@@ -650,7 +726,7 @@ python scripts/proxy-profile-ui-smoke.py --serial emulator-5584
 
 - DOM 与桥接：31 项，覆盖动态卡片、遮挡、iframe、开放 Shadow DOM、嵌套滚动、播放器截获滚轮、播放中滚动、原生编辑桥、禁用选项、负数小数滑块、透明模态框、焦点尺寸、ARIA 控件及真实 Java / JavaScript 滚动结果 JSON 回归。`--public` 另外检查公开 B 站页面，报告会单列未观察到播放的情况。
 - 控件回归：用实际方向键操作 Android 对话框，通过网页自己的 HTTP 状态报告核对 DOM 值、input/change、视频时间和 paused/muted；不使用 DevTools 或私有 JavaScript 桥。
-- 四窗口：验证父子弹窗通信、独立 JS、滚动保留，以及四路 320×180、静音、低码率合成 H.264 视频的播放、暂停、切窗、恢复和关闭。该片段不代表四路高清视频、有声多路混音或 DRM 平台验收。
+- 普通弹窗与分页：保留用户手势触发的父子页通信、关闭 / 返回上层、分页协调与生命周期回归。四窗口功能及其验收入口在 1.3.7 退役；旧四路脚本与既有报告只适用于对应历史版本，不作为当前候选的必跑或可用性承诺。
 - 遥控导航：检查 TV、光标、翻页模式、视频播放中滚动、全屏退出及原生菜单焦点。`adb input keyevent --longpress` 在 Android 9 不能可靠表达持续按住，不能单独证明长按加速；持续 DOWN / UP 使用下述独立 instrumentation runner。互斥的 `--only-pointer` / `--skip-pointer` 分别只跑光标或跳过光标；任一子集都不能单独当作完整遥控回归。
 - 导航滚动状态：`navigation-state-smoke.py` 使用 ADB reverse 与受控本地页面，5 项覆盖 fragment、302 到 fragment、慢资源完成前滚动和加载中 Back 的位置保留；不注入 JavaScript，不读写私有应用文件，不使用 root。支持 `--serial`（默认 `emulator-5584`）、`--physical-device` 和 `--output-prefix`。
 - 浏览器常用控制：`browser-controls-smoke.py` 检查首页快捷入口、布局、原生控制和经 ADB forward 的手机控制协议流程。需显式 `--serial`，实体设备还需 `--physical-device`，仅从首页或 localhost fixture 开始，不替换已有公开网页；支持 `--output-prefix`，保留原有快捷入口、布局与手机会话。当前 57b5 按上述严格恢复流程分段 7+6 项通过，非单次无中断整轮。为避免无法安全恢复的最近关闭状态，不创建或关闭标签页；跳过的 tab switching 须独立专项验证，不据此宣称真实手机或 Wi-Fi 已验证。
@@ -659,7 +735,7 @@ python scripts/proxy-profile-ui-smoke.py --serial emulator-5584
 - 原生标签生命周期：`tabs-smoke.py` 仅接受实际模拟器，需显式 `--disposable-fixture-tabs`，原有标签必须为 localhost fixture 或空白新标签。新增两个 QA 页验证独立滚动、切换、关闭及重开，结束恢复原 live tabs 的数量、顺序和选择；最近关闭槽会按声明变为 QA 页，不运行于实体设备。
 - 代理配置 UI：13 项本地合成订阅流程，含重复导入、冷启动、选择保留、失败回滚、有效编辑更新、客户端交付和删除。FlClash 进入前台不能单独证明导入或 VPN 连通。
 
-控件、四窗口、遥控、导航滚动状态及浏览器常用控制脚本仅在显式提供 `--physical-device` 时操作实体设备；不请求 root 或修改实体设备私有应用文件。代理合成 UI、Google 配置、证书及原生标签生命周期脚本仅供符合各自前提的模拟器运行。设备检查需串行，避免按键相互干扰。结果和截图保存在忽略目录 `build/device-checks/`，当前实际执行结果见 `QA.md`。
+控件、遥控、导航滚动状态及浏览器常用控制脚本仅在显式提供 `--physical-device` 时操作实体设备；不请求 root 或修改实体设备私有应用文件。代理合成 UI、Google 配置、证书及原生标签生命周期脚本仅供符合各自前提的模拟器运行。设备检查需串行，避免按键相互干扰。结果和截图保存在忽略目录 `build/device-checks/`，当前实际执行结果见 `QA.md`。
 
 ## 真实按住时长的独立 instrumentation QA
 

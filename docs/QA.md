@@ -1,5 +1,48 @@
 # 验证记录与 Z7X 验收清单
 
+<a id="fix-137-20261202"></a>
+## 2026-12-02 · 1.3.7 / code 18：PARTIAL_WITH_RETAINED_FAILURES
+
+本轮冻结保留了失败与范围限制，不是全量通过或稳定 Release。四窗口同屏已从产品范围移除；普通单窗、标签、用户触发的网页弹窗、共享偏好和分页保留。普通弹窗父子合计最多四页，不承诺四路同屏 / 同时播放。生产、独立 framework 及 native 的历史四路失败不改记 PASS。
+
+| 本轮范围 | 正式结果 | 验收边界 |
+| --- | --- | --- |
+| 生产移除与保留功能 | 四窗入口 / Activity / Manifest / 交接状态 / 手机专用路由移除；普通标签、弹窗、分页及共享偏好保留 | 不清空用户收藏、标签、快捷入口或订阅；四路 FAIL 仍保留 |
+| 候选与签名 | 1.3.7 / code 18；140270 bytes；原签名连续性和安装 pull 身份核对 | APK SHA-256 `2a1b15bad2661ccd5eeec878ec05b99841d7162e37dd9e0dd76af0397d8e620d`；原构建进程 exit=null / UNKNOWN，不能用成功日志 / 产物补成 0 |
+| 最终宿主 r3 | 统一入口 8 个 Java 主类 / 6 组 Python 生命周期；native-entry 12；phone-only 14，三个进程 exit 0 / PASS | host-only，不代替设备渲染、真实网络或长期稳定；普通标签为 7 个生产方法 / 9 场景 / 50 检查 / 8 实际源码负对照，共享分页独立运行 |
+| 全部正式设备尝试 | 19 次：13 PASS / 6 FAIL / 185 条检查 | 历史尝试完整保留；检查是记录条数，不是唯一覆盖率 |
+| 最新环境 / 任务范围 | 14 个：13 PASS / 1 FAIL / 166 条检查 | 唯一仍为 FAIL 的最新范围是实机 full-controls r1；phone-only 单列，不替代它 |
+| 模拟器 r5 最终队列 | widgets 24 / remote 22 / full-controls 13 条检查 PASS，计划项完成 | full-controls 另有 SKIP 1；无继承检查，13 = 12 条业务 + 1 条清理 |
+| 实机已通过的限定范围 | navigation r2 5 / widgets r2 24 / phone-only r3 6 / remote r3 22 | 分组独立，不合成完整控制或全量稳定通过 |
+
+### 失败与清理边界
+
+- 模拟器 certificate r1 FAIL 保留；后续只在有界 fresh-read 的驱动恢复后独立 r2 PASS，不反写首轮。tabs r2 恢复原活动标签数 1 / selected 0，但最近关闭项有意变为 QA B，不是完整用户状态恢复。
+- 模拟器 full-controls r2 预期首字符长度 1、观察 0，未执行 Save，根因未知；其初始地址标记只证明重开 / 调度，不是原 URL 精确恢复。
+- 模拟器 widgets r3 为宿主 socket 10055，只有模式恢复；reverse / UI 清理未完成，完整清理 UNKNOWN。r4 为 daemon 握手阶段失败，属于环境阻塞，不据此认定产品缺陷。实机 remote r2 是 ADB input.keyevent 返回 1，不能唯一归于 10055 或产品；恢复模式不等于完整清理。
+- ADB 数字主机实验 r2 自动启动返回 10061；r3 清除 socket 环境并显式以端口 5038 启动后成功，不证明泄漏或唯一根因修复。
+- 实机 full-controls r1 FAIL 的 11 条记录为 10 业务 + 1 清理，失败点是 exec-out cat 读取，未证实为 stop-listener 断言失败。布局、标签和快捷基线仅部分恢复，原 URL / 主页精确恢复未证明。
+
+### 最新模拟器完整控制 r5
+
+full-controls 的 13 条 fresh 检查不继承旧轮；已有标签切换因仅一个标签或存在非 fixture 用户标签而 SKIP 1，页面予以保留。为保护最近关闭数据，本轮排除新建 / 关闭标签。最终清理记录确认生成快捷入口已删除、原标签及排序一致，原布局 / 选中标签恢复，所建手机服务 native-disabled、监听关闭及 session 停止均确认，新增崩溃记录为 0，cleanup_in_progress=false。
+
+initial_address_reopened 只证明重新发出打开请求，没有初始原生地址两次精确回读，不能称完整页面状态恢复。该报告没有 cleanup_errors 字段；字段缺失不是空数组或所有清理成功的证明。full-controls 的监听失败探针接受较宽的 OSError / HTTPException，比下述 phone-only 的窄异常允许列表弱；不得为它继承 phone-only 七步清理或两次精确地址证明。
+
+### 实机 phone-only、收尾与电源
+
+phone-only r3 的 6 条是 5 条 fresh 手机控制业务 + 无新增崩溃，不继承 full-controls；明确排除标签、布局和快捷入口 CRUD。七个显式清理步骤全部 PASS，所建 session native-disabled 并按窄异常允许列表确认监听关闭，初始原生地址两次精确读回；未恢复原滚动 / 历史。运输为 ADB forward，不是实际手机 Wi-Fi。remote r3 的 22 条另列。
+
+最终清理 / 电源审计在电源尝试前两次读回原生主页；两个 codec QA 探针实际卸载，另外两个 QA 包本已不存在，最后四个均不存在。五个定向 UI 路径原先就不存在，不称作五次删除；forward / reverse 列表为空，只涉及自有 QA 范围，不是清空设备用户数据。reboot -p 返回 129、svc power shutdown 返回 137，之后可读状态仍为 Awake / Display ON；显式 sleep keyevent 223 返回 0，但随后状态读取返回 1 / 空或连接关闭。因此最后成功的 Awake / ON 在 sleep 之前，sleep 后关屏、睡眠及完整断电均未验证。
+
+### 媒体、历史证据与交付范围
+
+独立 framework 长素材无循环先建立 1 / 2 / 3 路前提，四路一路错误 3 停帧，其余推进。native 是同次启动、framework fresh 后对照，一实例 render / stopFailed，其余三路真实输出与 GL 推进；最终 released 和 fresh 不覆盖异常。证据指向设备原生媒体 / codec 资源路径，具体原因未知；本次 AVC 枚举只暴露 vendor、未列 Google 名称，不证明所有软件 codec 不存在或固定三路上限。官方站原直接超时保留；后续 r3 网页成功说法因空工具结果、无可验证正文 / 来源 ID 已撤回，依据是此前保存的 AOSP 官方源码镜像；上游问题保存文本不构成本机已验证补丁。
+
+历史恢复缺口原为 19 份，本轮从有界已扫描材料中精确恢复 2 份原始字节，经源切片、预期 SHA、JSON 及稳定性独立复核；当前剩余 17 份未找到，不等于物理不可恢复，不把原始哈希当可恢复凭证。旧时点 19 份结论及全部 FAIL / UNKNOWN 保持原样；恢复两份不能推导出全面删除许可。
+
+真实账号 / Drive、真实手机 Wi-Fi、全部订阅 / 节点与自然更新周期、全部公共站点、DRM、高码率与长期稳定均未全面验收。本文仅记录本轮验收 / 冻结，上传与恢复另以实际收据确认。报告原文保持私有；完整文件名、哈希与计数见 [本版证据](TESTS.md#fix-137-20261202)。以下旧版本为冻结历史。
+
 <a id="fix-136-20261201"></a>
 ## 2026-12-01 · 1.3.6 / code 17：IN_PROGRESS_WITH_KNOWN_FAILURE
 

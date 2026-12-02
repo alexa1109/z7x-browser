@@ -31,9 +31,6 @@
                 <data android:scheme="http" /><data android:scheme="https" />
             </intent-filter>
         </activity>
-        <activity android:name=".MultiWindowActivity" android:exported="false" android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
-            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".GoogleSyncActivity" android:exported="false" android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
             android:windowSoftInputMode="adjustResize" />

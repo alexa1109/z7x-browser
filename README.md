@@ -1,6 +1,18 @@
 # 灯塔浏览器：极米 Z7X / Android 投影仪版
 
-面向电视和投影仪遥控器的横屏 Android 浏览器。当前开发候选为 **1.3.6 / versionCode 17**，状态 **IN_PROGRESS_WITH_KNOWN_FAILURE**，浏览器包名为 `com.lantern.tvbrowser`。日常订阅和 VPN 统一从 FlClash 入口管理；旧版 TV 订阅管理器仅保留为高级兼容工具。发布产物及实际发布状态以 GitHub Releases 为准，检查范围见 [QA 记录](docs/QA.md)。
+面向电视和投影仪遥控器的横屏 Android 浏览器。本轮冻结候选为 **1.3.7 / versionCode 18**，状态 **PARTIAL_WITH_RETAINED_FAILURES**，包名为 `com.lantern.tvbrowser`。日常订阅和 VPN 从 FlClash 入口管理；旧版 TV 订阅管理器保留为高级兼容工具。实际发布状态以 GitHub Releases 与交付收据为准，范围见 [QA](docs/QA.md#fix-137-20261202)。
+
+## 1.3.7 本轮冻结：PARTIAL_WITH_RETAINED_FAILURES
+
+2026-12-02，本版移除四窗口同屏、Activity / Manifest 注册、入口、单窗交接状态及专用手机路由，保留普通标签、用户触发的网页弹窗、共享设置和分页。普通弹窗父子通信与合计最多四页仍独立保留，不代表四路同屏或同时播放承诺。生产、独立 framework 和 native 对照的四路失败保留；证据指向设备原生媒体 / codec 资源路径，具体原因未知，不推断固定三路硬件上限。
+
+候选 APK 为 `dist/Z7X-Browser-v1.3.7.apk`，140270 bytes，SHA-256 `2a1b15bad2661ccd5eeec878ec05b99841d7162e37dd9e0dd76af0397d8e620d`，原签名连续性已核对。模拟器及实机安装后 pull 回的候选身份已复核。原构建进程退出码为 null / UNKNOWN，日志成功标记与产物不能补写为 exit 0。最终宿主统一入口（8 个 Java 主类 / 6 组 Python 生命周期）、native-entry 12 和 phone-only 14 均 exit 0 / PASS。
+
+设备正式记录共 19 次尝试：13 PASS / 6 FAIL / 185 条检查；按 14 个最新环境 / 任务范围为 13 PASS / 1 FAIL / 166 条检查。这些是记录条数，不是唯一功能覆盖率或全量验收。模拟器 r5 的 widgets 24、remote 22、完整控制 13 条检查 PASS，另有标签切换 SKIP 1；实机完整控制 r1 的 FAIL 仍未关闭，后续 phone-only 6 与 remote 22 仅覆盖各自范围，不能代替完整控制。真实手机 Wi-Fi、真实账号 / Drive、全部订阅节点与自然周期更新、公共站点、DRM、高码率和长期稳定均未完成全面验收。
+
+实机定向清理后四个 QA 包均不存在；电源命令未确认关机，sleep 输入成功后的状态读取失败，因此关屏、睡眠和完整断电均未验证。历史原始报告缺口原为 19 份，本轮精确恢复其中 2 份并独立核对原始 SHA，当前剩余 17 份未在已扫描材料中找到；不等于物理不可恢复，不改写旧时点的 19 份记录。
+
+本文仅记录本轮验收 / 冻结，上传与恢复另以实际收据确认。不宣称全面稳定或稳定 Release；失败、SKIP、清理与证据边界见 [QA](docs/QA.md#fix-137-20261202)、[测试证据](docs/TESTS.md#fix-137-20261202) 和 [四窗移除说明](docs/MEDIA-RELIABILITY.md)。以下旧版本小节保持冻结历史，其中“当前”指各自记录时点。
 
 ## 1.3.6 本轮进度：IN_PROGRESS_WITH_KNOWN_FAILURE
 
@@ -62,7 +74,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Offline -Python pyt
 
 - 浏览器最低支持 Android 5.0 / API 21；不含原生 CPU 库，同一浏览器 APK 可供兼容的 ARM 32 位、ARM 64 位设备使用。
 - 网页使用设备提供的 Android System WebView，其网页引擎来自 Chromium。**APK 不内置完整 Chrome，也不会更换投影仪系统内核。** 网页兼容性、TLS、硬件解码、DRM 和在线视频平台的可用性取决于设备固件、WebView、网站及其版权策略。
-- 用户点击触发的 `window.open` 可打开独立弹窗并保留 `window.opener`；普通浏览的父页与弹窗合计最多四页，四窗口模式占用空闲位置。无用户手势的自动弹窗被阻止。
+- 用户点击触发的 `window.open` 可打开独立弹窗并保留 `window.opener`；普通浏览的父页与弹窗合计最多四页。无用户手势的自动弹窗被阻止。
 - WebView 与浏览器 APK 是独立组件；系统组件的更新由设备厂商 / 系统支持的渠道管理。更新本浏览器不会自动升级 WebView。
 - 无需 Google Play 服务，不需要 root。实际 Z7X 固件的 Android 版本、CPU ABI、第三方 APK 安装策略和 WebView 版本必须以机器为准，不能仅根据型号推定。
 - 浏览器内打开“菜单 → 隐私、备份与兼容性 → 内核、系统与兼容性”，可查看 Android API、CPU ABI、WebView 和应用代理能力。
@@ -70,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Offline -Python pyt
 
 ## 安装到投影仪
 
-1. 将 `Z7X-Browser-v1.3.6.apk` 复制到 U 盘，插入投影仪的 USB 接口；本轮候选仍在验证，先核对实际发布状态与校验值。
+1. 先核对实际发布状态与校验值，再将已确认交付的浏览器 APK 复制到 U 盘并插入投影仪 USB 接口。本轮目标候选文件名为 Z7X-Browser-v1.3.7.apk；候选版本号和安装示例不表示已发布或已验收。
 2. 在投影仪中使用现有文件管理器找到该 APK 并打开。若系统要求授权“安装未知应用 / 允许此来源”，只为此次使用的文件管理器授权。
 3. 完成安装，在应用列表中打开“灯塔浏览器”。桌面支持电视应用入口时，也可在电视应用列表中找到它。
 4. 不同 GMUI 固件的菜单、文件管理器和第三方安装策略可能不同。若文件管理器不显示 APK，或固件明确禁止安装，请使用机器当前固件允许的安装方式并查阅极米官方支持；不要把此安装说明当作所有 Z7X 固件均开放侧载的保证。
@@ -79,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Offline -Python pyt
 
 ```powershell
 adb connect 192.0.2.1:5555
-adb install -r .\Z7X-Browser-v1.3.6.apk
+adb install -r .\Z7X-Browser-v1.3.7.apk
 ```
 
 不需要为安装进行刷机或修改系统。安装完成后可关闭不再需要的调试服务和安装来源授权。
@@ -117,7 +129,7 @@ adb install -r .\Z7X-Browser-v1.3.6.apk
 
 局域网投屏由发送端请求临时全屏，隐藏浏览器光标；返回键退出后恢复 TV 操作模式。电脑停止分享后显示断开提示。投屏会话地址不加入正常浏览历史。
 
-“浏览工具 → 网页与窗口 → 四窗口浏览”打开 2×2 同屏；方向键选窗，确认进入网页，返回选窗，再按返回回到主浏览器。每窗可独立修改地址、切换导航模式和关闭。高码率或 DRM 视频的多路播放能力由设备解码器决定，四窗口会话只在当前进程内保留。
+1.3.7 候选已取消“四窗口浏览”入口。打开多个普通网页请使用标签页管理；网页由用户手势打开的弹窗保留既有父子通信与关闭操作。视频兼容性仍取决于设备 WebView、解码器与网站，不承诺多路视频同时稳定播放。
 
 “浏览工具 → 外观与设置 → 外观与布局”调整工具栏和首页列数；首页快捷入口可长按编辑。设计参考常用浏览器的统一导航栏和功能分组，保留电视上清晰的焦点和较大的操作目标。
 

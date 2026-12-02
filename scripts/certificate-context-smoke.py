@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict TLS rejection in native popup, four-pane, and subresource contexts.
+"""Strict TLS rejection in native popup and subresource contexts.
 
 Emulator only; localhost fixtures and real native input. No CA installation,
 clock/network/VPN changes, application-private data, or validation bypass.
@@ -26,31 +26,13 @@ CERT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CERT)
 
 
-def pane_address_observation(nodes, slot):
-    """Safe native-state classification; never includes editable text or URLs."""
-    title_text = [n.get('text', '') for n in nodes if n.get('resource-id', '').endswith('/alertTitle')]
-    known_titles = {
-        '窗口 ' + str(i + 1) + ' · ' + label: {'kind': kind, 'slot': i + 1}
-        for i in range(4) for label, kind in (('网址 / 搜索', 'pane-address'), ('四窗口工具', 'pane-tools'))}
-    controls = ('EditText', 'Button', 'TextView', 'ListView', 'CheckedTextView',
-                'LinearLayout', 'FrameLayout', 'ScrollView', 'RelativeLayout')
-    fields = [n for n in nodes if n.get('class') == 'android.widget.EditText']
-    return {'requested_slot': slot + 1,
-            'dialogs': [known_titles.get(t, {'kind': 'other', 'slot': None}) for t in title_text],
-            'editor_count': len(fields), 'editor_focused': any(n.get('focused') == 'true' for n in fields),
-            'focused_control_kinds': [n.get('class', '').rsplit('.', 1)[-1]
-                if n.get('class', '').rsplit('.', 1)[-1] in controls else 'Other'
-                for n in nodes if n.get('focused') == 'true']}
-
-
 class ContextFixture:
-    PATHS = ('/popup-parent', '/image-resource', '/script-resource',
-             '/pane-0', '/pane-1', '/pane-2', '/pane-3', '/pane-recovered', '/recovery')
+    PATHS = ('/popup-parent', '/image-resource', '/script-resource', '/recovery')
 
     def __init__(self, reference):
         # Separate TLS origins prevent a cached SSL decision from masquerading
         # as a fresh attempted connection in a different WebView context.
-        self.tls = CERT.Fixture(reference, cases=('image', 'script', 'popup', 'four-pane'))
+        self.tls = CERT.Fixture(reference, cases=('image', 'script', 'popup'))
         self.lock, self.seen = threading.Lock(), {}
         self.bad_urls = {case: 'https://127.0.0.1:' + str(detail['server'].server_port) + '/reject-' + case
                          for case, detail in self.tls.cases.items()}
@@ -126,15 +108,13 @@ function report(){var x=new XMLHttpRequest();x.open('POST','/metric');
 x.send(JSON.stringify({path:ownPath,instance:instance,ticks:++ticks,action:action,resource:resource}));}
 if(ownPath==='/popup-parent'){var b=document.createElement('button');b.textContent='Open rejected TLS popup';
 b.onclick=function(){action++;report();window.open(bad,'_blank');};controls.appendChild(b);}
-if(ownPath==='/pane-0'){var a=document.createElement('a');a.textContent='Reject TLS in pane 0';a.href=bad;
-a.onclick=function(){action++;report();};controls.appendChild(a);}
 if(ownPath==='/image-resource'||ownPath==='/script-resource'){resource='pending';
 var r=document.createElement(ownPath==='/image-resource'?'img':'script');
 r.onerror=function(){resource='error';report();};r.onload=function(){resource='loaded';report();};
 r.src=bad+'?resource='+ownPath.slice(1);document.body.appendChild(r);}
 report();setInterval(report,250);</script>'''
         case = {'/image-resource': 'image', '/script-resource': 'script',
-                '/popup-parent': 'popup'}.get(path, 'four-pane')
+                '/popup-parent': 'popup'}.get(path, 'popup')
         return html.replace('PATH_VALUE', json.dumps(path)).replace('TLS_VALUE', json.dumps(self.bad_urls[case])).encode('utf-8')
 
     def state(self, path):
@@ -175,15 +155,6 @@ report();setInterval(report,250);</script>'''
             raise AssertionError('Host telemetry accepted an invalid or non-owned value')
         with self.lock:
             self.seen.clear()
-        marker = 'owned-secret-value-must-not-appear'
-        nodes = [ET.Element('node', {'class': 'android.widget.TextView',
-            'resource-id': 'android:id/alertTitle', 'text': '窗口 2 · 网址 / 搜索'}),
-            ET.Element('node', {'class': 'android.widget.EditText', 'focused': 'true', 'text': marker}),
-            ET.Element('node', {'class': 'unknown.' + marker, 'focused': 'true', 'text': marker})]
-        observation = pane_address_observation(nodes, 1)
-        if (observation['dialogs'] != [{'kind': 'pane-address', 'slot': 2}]
-                or not observation['editor_focused'] or marker in json.dumps(observation)):
-            raise AssertionError('Host pane diagnostics leaked values or misclassified known native context')
 
 
 def main():
@@ -198,9 +169,10 @@ def main():
         parser.error('An actual emulator serial is required')
     result = {'result': 'FAIL', 'host_self_test': args.host_self_test, 'checks': [], 'cases': [],
               'settings_changed': False, 'serial': None if args.host_self_test else args.serial,
+              'retired_capabilities': ['Four-window browsing removed in 1.3.7; not tested'],
               'coverage_limits': [
                   'Owned self-signed localhost fixtures only; no real website or proxy-route diagnosis',
-                  'Popup and four-pane TLS use native toasts; toast text is not asserted',
+                  'Popup TLS uses native toasts; toast text is not asserted',
                   'Independent expired-certificate diagnostics NOT covered: generated issuer is untrusted',
                   'Isolating expiry requires a pretrusted controlled issuer; trust changes and external infrastructure are outside this test',
                   'Subresources covered: image and script; iframe rejection events are not reliably observable from parent',
@@ -209,7 +181,7 @@ def main():
     base = [str(ROOT / '.toolchain/sdk/platform-tools/adb.exe'), '-s', args.serial or 'not-used']
     dump_path = '/sdcard/lantern-certificate-context-smoke.xml'
     fixture, reverse_ports, verified_emulator = None, [], False
-    owned_popup = owned_multi = False
+    owned_popup = False
     stage = 'preflight'
 
     def adb(*parts):
@@ -287,39 +259,6 @@ def main():
         result['cases'].append(record)
         return record
 
-    def submit_address(path, slot):
-        title = '窗口 ' + str(slot + 1) + ' · 网址 / 搜索'
-        try:
-            wait(lambda: titles() == [title], 'Owned pane address dialog did not open')
-        except AssertionError:
-            result['pane_address_diagnostic'] = pane_address_observation(native(), slot)
-            raise
-        fields = [n for n in native() if n.get('class') == 'android.widget.EditText']
-        if len(fields) != 1 or fields[0].get('focused') != 'true':
-            raise AssertionError('Owned pane address field was not uniquely focused')
-        if fields[0].get('text'):
-            key(123)
-            for _ in range(len(fields[0].get('text', '')) + 1):
-                adb('shell', 'input', 'keyevent', '67')
-        expected = fixture.url(path)
-        for character in expected:
-            adb('shell', 'input', 'text', character)
-            time.sleep(.035)
-        fields = [n for n in native() if n.get('class') == 'android.widget.EditText']
-        if len(fields) != 1 or fields[0].get('text') != expected:
-            raise AssertionError('Owned pane address input differs from intended localhost URL')
-        click('前往', native_only=True)
-        wait(lambda: fixture.state(path).get('ticks', 0) > 1, 'Owned pane did not report live telemetry')
-
-    def pane_tools(slot):
-        if titles():
-            raise AssertionError('Existing dialog blocks owned pane selection; left untouched')
-        # Native captions call select(slot) then tools(). This does not assume
-        # a previous Back dismissed both the IME and page-operation mode.
-        click('窗口 ' + str(slot + 1) + ' ·', contains=True, native_only=True)
-        expected = '窗口 ' + str(slot + 1) + ' · 四窗口工具'
-        wait(lambda: titles() == [expected], 'Tools dialog for intended owned pane did not open')
-
     def choose_scrolled(label, title_predicate, contains=False):
         wait(lambda: title_predicate(titles()), 'Owned tools dialog did not open')
         for _ in range(14):
@@ -349,13 +288,6 @@ def main():
             wait(lambda: not any(n.get('text', '').startswith('网页弹窗 ·') for n in native()),
                  'Owned popup did not close')
 
-    def close_multi():
-        if any(n.get('text', '').startswith('窗口 1 ·') for n in native()):
-            key(82)
-            choose_scrolled('返回单窗口浏览器', lambda ts: any(t.endswith('· 四窗口工具') for t in ts))
-            wait(lambda: any(CERT.DIRECT_STATUS in n.get('text', '') for n in native()),
-                 'Owned four-pane activity did not return to main browser')
-
     try:
         if args.host_self_test:
             fixture = ContextFixture(datetime.now(timezone.utc))
@@ -376,8 +308,8 @@ def main():
                 raise AssertionError('Existing native dialog detected; not dismissed')
             if not any(CERT.DIRECT_STATUS in n.get('text', '') for n in nodes):
                 raise AssertionError('Native direct-network status not confirmed; settings untouched')
-            if any(n.get('text', '').startswith(('网页弹窗 ·', '选窗：')) for n in nodes):
-                raise AssertionError('Existing popup or four-pane context detected; not replaced')
+            if any(n.get('text', '').startswith('网页弹窗 ·') for n in nodes):
+                raise AssertionError('Existing popup context detected; not replaced')
             for node in nodes:
                 text = node.get('text', '')
                 if re.match(r'https?://', text, re.I) and urlsplit(text).hostname not in ('127.0.0.1', 'localhost'):
@@ -418,43 +350,6 @@ def main():
                  'Popup rejection did not preserve original HTTP parent')
             record['native_popup_confirmed'] = record['parent_preserved_after_close'] = True
             passed('popup TLS rejected before HTTP; native popup closes to original live parent')
-            stage = 'four-pane setup'
-            open_url('/pane-0')
-            key(82)
-            click('全部工具', native_only=True)
-            choose_scrolled('四窗口浏览', lambda ts: ts == ['浏览工具 · 全部工具'], contains=True)
-            owned_multi = True
-            wait(lambda: any(n.get('text', '').startswith('选窗：') for n in native()),
-                 'Four-pane activity not opened through native launch path')
-            for slot in (1, 2, 3):
-                stage = 'four-pane setup: pane ' + str(slot + 1) + ' address'
-                pane_tools(slot)
-                click('网址 / 搜索', native_only=True)
-                submit_address('/pane-' + str(slot), slot)
-            identities = {slot: fixture.state('/pane-' + str(slot))['instance'] for slot in range(4)}
-            stage = 'four-pane setup: enter pane 1'
-            pane_tools(0)
-            click('进入当前窗口', native_only=True)
-            stage = 'four-pane TLS rejection'
-            before = fixture.tls.snapshot('four-pane')
-            other_before = {slot: fixture.state('/pane-' + str(slot))['ticks'] for slot in (1, 2, 3)}
-            click('Reject TLS in pane 0')
-            record = rejected(before, 'four-pane top-level', 'four-pane')
-            nodes = native()
-            if not all(any(n.get('text', '').startswith('窗口 ' + str(slot + 1) + ' ·')
-                           for n in nodes) for slot in range(4)):
-                raise AssertionError('Four native pane captions absent after TLS rejection')
-            wait(lambda: all(fixture.state('/pane-' + str(slot)).get('instance') == identities[slot]
-                             and fixture.state('/pane-' + str(slot)).get('ticks', 0) > other_before[slot] + 2
-                             for slot in (1, 2, 3)), 'TLS rejection interrupted another live HTTP pane')
-            key(82)
-            click('网址 / 搜索', native_only=True)
-            submit_address('/pane-recovered', 0)
-            record['four_native_panes_confirmed'] = record['three_other_panes_preserved'] = True
-            record['rejected_pane_http_recovery'] = True
-            passed('four-pane TLS rejected; other three contexts stay live and affected pane recovers')
-            close_multi()
-            owned_multi = False
             stage = 'final recovery'
             open_url('/recovery')
             if any(fixture.tls.snapshot(case)['browser_http_requests'] != 0 for case in fixture.tls.cases):
@@ -469,8 +364,7 @@ def main():
     finally:
         cleanup_errors = []
         if verified_emulator:
-            for label, needed, action in (('close owned popup', owned_popup, close_popup),
-                                           ('close owned four-pane activity', owned_multi, close_multi)):
+            for label, needed, action in (('close owned popup', owned_popup, close_popup),):
                 if needed:
                     try:
                         if titles():

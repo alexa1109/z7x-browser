@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from test_multiwindow_video_lifecycle import production_method
+from test_main_video_lifecycle import production_method
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/src/main/java/com/lantern/tvbrowser/RemoteWebView.java'

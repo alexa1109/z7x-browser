@@ -1,5 +1,17 @@
 # 版本记录
 
+## 1.3.7 — 2026-12-02 · PARTIAL_WITH_RETAINED_FAILURES
+
+- 移除四窗口生产功能、入口、Activity / Manifest、交接状态及手机专用路由；普通标签、网页弹窗、共享设置及分页保留。普通弹窗合计最多四页不是四路同屏承诺。
+- 保留生产、独立 framework / native 四路 FAIL。证据指向设备原生媒体 / codec 资源路径，未确认具体原因；native 对照为 framework 后同次启动，最终释放与 fresh 不能覆盖 render / stopFailed。
+- 冻结原签名 1.3.7 / code 18 候选：140270 bytes，APK SHA-256 `2a1b15bad2661ccd5eeec878ec05b99841d7162e37dd9e0dd76af0397d8e620d`。安装 pull 身份已核对；原构建进程 exit=null / UNKNOWN，不用日志成功或产物推定 exit 0。
+- 最终宿主统一入口（8 Java 主类 / 6 Python 生命周期组）、native-entry 12 和 phone-only 14 均 exit 0 / PASS。普通标签生产生命周期专项覆盖 7 个实际方法、9 场景 / 50 检查 / 8 个实际源码负对照；共享分页保留独立宿主回归。
+- 19 次正式设备尝试为 13 PASS / 6 FAIL / 185 条检查；14 个最新环境 / 任务范围为 13 PASS / 1 FAIL / 166 条检查。模拟器 r5 widgets 24 / remote 22 / full-controls 13 PASS，full-controls 另有 SKIP 1；仅统计记录，不等于全部覆盖。
+- 实机完整控制 r1 FAIL 保留；后续 phone-only 6 和 remote 22 PASS 不覆盖该失败。phone-only 采用 ADB forward，七步清理通过且原生初始地址两次精确回读；不代表真实手机 Wi-Fi 或原滚动 / 历史恢复。
+- 实机四个 QA 包清理后均不存在；五个定向 UI 路径本来已不存在，不称为五次删除。两条关机命令未证实生效，sleep 输入后状态不可读，不宣称已关屏、睡眠或完整关机。
+- 历史 19 份原始报告缺口中精确恢复 2 份并经独立 SHA / JSON / 源切片复核，当前剩余 17 份未找到。旧版 FAIL / UNKNOWN 和原时点 19 份记录保持不变。
+- 保留真实账号、真实手机 Wi-Fi、全部订阅节点 / 自然更新周期、公共站点、DRM、高码率与长期稳定边界。本版是部分验收冻结，不是全面稳定或稳定 Release。本文仅记录本轮验收 / 冻结，上传与恢复另以实际收据确认。
+
 ## 1.3.6 — 2026-12-01 · IN_PROGRESS_WITH_KNOWN_FAILURE
 
 - 本轮候选为 1.3.6 / versionCode 17。补充主页面与弹窗全屏归属、旧回调隔离、异常路径资源清理，以及进入四窗口前释放单窗口、返回后恢复标签页的处理。5 个生产宿主回归组和 9 项基础回归均 PASS；原签名生产 APK 已构建、实机安装并 pull 回核对哈希，完整生产实机验收仍待确认。

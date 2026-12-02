@@ -161,7 +161,6 @@ public final class MainActivity extends Activity {
     private LinearLayout navigationButtons;
 
     private boolean switchingTab;
-    private boolean multiWindowStashed, multiWindowTransition;
 
     private volatile boolean downloadCancelled;
 
@@ -1010,8 +1009,6 @@ public final class MainActivity extends Activity {
 
         addHomeTool(tools, "电脑投屏", v -> castingDialog());
 
-        addHomeTool(tools, "四窗口浏览", v -> runBrowserAction(24));
-
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, dp(64)); tp.setMargins(0, dp(18), 0, 0); content.addView(tools, tp);
 
         TextView hint = label("TV 模式：方向键选择控件 · 确认键操作 · 长按确认 / 菜单键打开工具 · 可切换光标与翻页", 12, MUTED);
@@ -1356,9 +1353,9 @@ public final class MainActivity extends Activity {
 
         String[] groups = {"网页与窗口", "收藏与记录", "外观与设置", "网络与投屏", "全部工具"};
 
-        int[][] actions = {{0, 1, 2, 3, 4, 17, 24, 8, 15, 16, 18, 13}, {5, 6, 7, 23, 19, 21},
+        int[][] actions = {{0, 1, 2, 3, 4, 17, 8, 15, 16, 18, 13}, {5, 6, 7, 23, 19, 21},
 
-                {25, 9, 10, 20, 12}, {11, 14, 26}};
+                {24, 9, 10, 20, 12}, {11, 14, 25}};
 
         new TvDialogBuilder().setTitle("浏览工具").setItems(groups, (dialog, which) -> {
 
@@ -1390,7 +1387,7 @@ public final class MainActivity extends Activity {
 
                 "标签页管理", "在网页中查找", "下载管理", "搜索引擎", "Google 账号与收藏同步", "打开 FlClash",
 
-                "添加当前页到首页快捷入口", "四窗口浏览（2 × 2）", "外观与布局",
+                "添加当前页到首页快捷入口", "外观与布局",
 
                 phoneRemoteServer == null ? "手机遥控（本地网络）" : "手机遥控设置（已开启）"};
 
@@ -1474,15 +1471,9 @@ public final class MainActivity extends Activity {
 
                         case 23: addCurrentShortcut(); break;
 
-                        case 24:
+                        case 24: appearanceDialog(); break;
 
-                            launchMultiWindow();
-
-                            break;
-
-                        case 25: appearanceDialog(); break;
-
-                        case 26: phoneRemoteDialog(); break;
+                        case 25: phoneRemoteDialog(); break;
 
                     }
 
@@ -2647,7 +2638,6 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
 
         super.onResume();
-        restoreMultiWindowTab();
         PhoneRemoteBridge.active(this); if (web != null) web.onResume();
 
         if (popups != null) popups.resume();
@@ -2663,7 +2653,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
 
         if (destroyed) return;
-        destroyed = true; multiWindowStashed = false; ++proxyGeneration;
+        destroyed = true; ++proxyGeneration;
         // Revoke every captured owner before external callbacks can reenter.
         final ValueCallback<Uri[]> callback = uploadCallback; uploadCallback = null;
         final RemoteWebView page = web; web = null;
@@ -2749,39 +2739,6 @@ public final class MainActivity extends Activity {
                 }
             }
         }
-    }
-
-    private void launchMultiWindow() {
-        if (destroyed || multiWindowTransition || multiWindowStashed) return;
-        if (!proxyReady || proxyBusy) { toast("请先完成代理与网络配置"); return; }
-        Throwable failure = null;
-        multiWindowTransition = true;
-        try {
-            final String url = !homeVisible && !castMode && web != null ? web.getUrl() : UrlUtils.DEFAULT_HOME;
-            stashTab();
-            if (destroyed) return;
-            if (web != null) throw new IllegalStateException("单窗口仍在使用中");
-            multiWindowStashed = true;
-            MultiWindowActivity.launch(this, url);
-        } catch (RuntimeException | LinkageError error) {
-            multiWindowStashed = !destroyed && web == null;
-            failure = error;
-        } finally { multiWindowTransition = false; }
-        if (failure != null && !destroyed) {
-            restoreMultiWindowTab();
-            toast("四窗口未能启动，请重试");
-        }
-    }
-
-    private void restoreMultiWindowTab() {
-        if (destroyed || multiWindowTransition || !multiWindowStashed) return;
-        multiWindowStashed = false;
-        if (web != null || tabs == null) return;
-        multiWindowTransition = true;
-        try { showTab(); }
-        catch (RuntimeException | LinkageError error) {
-            if (!destroyed && web == null) showNoWebView(error);
-        } finally { switchingTab = false; multiWindowTransition = false; }
     }
 
     private void showTab() {

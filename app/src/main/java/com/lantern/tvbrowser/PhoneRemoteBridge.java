@@ -41,10 +41,9 @@ final class PhoneRemoteBridge {
         }
         if ("address".equals(action)) {
             if (text == null || text.trim().isEmpty() || text.length() > 4096) return false;
-            if (!(owner instanceof MainActivity) && !(owner instanceof MultiWindowActivity)) return false;
+            if (!(owner instanceof MainActivity)) return false;
             if (dialog != null) dialog.dismiss();
-            if (owner instanceof MainActivity) ((MainActivity) owner).openFromPhone(text);
-            else ((MultiWindowActivity) owner).openFromPhone(text);
+            ((MainActivity) owner).openFromPhone(text);
             return true;
         }
         int code;

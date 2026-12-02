@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline source-derived four-pane paging regression; no APK/JVM build or ADB.
+"""Offline source-derived main/popup paging regression; no APK/JVM build or ADB.
 
 Executes the production Java-embedded JavaScript in a local Node VM with a
 minimal scroll-coordinate double. Native page movement is explicitly simulated;
@@ -149,22 +149,13 @@ def assert_native_owner(method):
 def main():
     block, document_program = source_helpers()
     remote = (APP / 'RemoteWebView.java').read_text(encoding='utf-8-sig')
-    multi = (APP / 'MultiWindowActivity.java').read_text(encoding='utf-8-sig')
     main_source = (APP / 'MainActivity.java').read_text(encoding='utf-8-sig')
     popup = POPUP_SOURCE.read_text(encoding='utf-8-sig')
     # Assert the actual action dispatch and retain both directions, enter(),
     # and focus-restore cancellation; do not merely test a copied implementation.
-    match = re.search(r'case 9: case 10:(.*?)break;', multi, re.S)
-    assert match is not None
-    action = re.sub(r'\s+', ' ', match[1]).strip()
-    expected = ('if (page != null) { enter(); ++paneFocusTicket[slot]; '
-                'int direction = which == 9 ? 1 : -1; page.scrollPage(direction); }')
-    assert action == expected, 'four-window paging must use the shared coordinated operation once'
     assert 'page.scrollPage(direction);' in main_source
     assert 'page.scrollPage(direction);' in popup
     assert 'address.setText(url); web.prepareForNavigation(); web.loadUrl(url);' in main_source
-    assert 'hint.setFocusableInTouchMode(true);' in multi
-    assert not re.search(r'\.scrollDocumentPage\s*\(', multi), 'independent timer remains'
     start = remote.index('public void scrollPage(int direction)')
     method = block(remote, remote.index('{', start))
     metrics = expression(re.search(r'final String metrics = (.*?);\s*\n', method, re.S)[1], {})
@@ -215,14 +206,13 @@ def main():
                          text=True, encoding='utf-8', timeout=20, check=True)
     result = json.loads(run.stdout)
     result.update({'result': 'PASS', 'offline_only': True, 'device_commands_executed': 0,
-                   'apk_built': False, 'source_dispatch_checks': 4,
+                   'apk_built': False, 'source_dispatch_checks': 2,
                    'native_owner_negative_controls': len(mutations),
-                   'navigation_intent_dispatch_checks': 1, 'selection_hint_focus_checks': 1,
+                   'navigation_intent_dispatch_checks': 1,
                    'network_requests': 0, 'android_behavior_verified': False,
                    'source_sha256': {name: hashlib.sha256(path.read_bytes()).hexdigest()
                       for name, path in [('RemoteWebView', APP / 'RemoteWebView.java'),
                                          ('MainActivity', APP / 'MainActivity.java'),
-                                         ('MultiWindowActivity', APP / 'MultiWindowActivity.java'),
                                          ('WebPopupController', POPUP_SOURCE)]},
                    'scope': 'actual embedded JS with simulated DOM/native movement; not Android execution'})
     print(json.dumps(result))

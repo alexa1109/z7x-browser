@@ -36,17 +36,16 @@ def normalization(source, marker):
 
 def main():
     sources = {name: (APP / (name + '.java')).read_text(encoding='utf-8-sig')
-               for name in ('MainActivity', 'WebPopupController', 'MultiWindowActivity', 'RemoteWebView')}
+               for name in ('MainActivity', 'WebPopupController', 'RemoteWebView')}
     constants = dict(re.findall(r'\bMODE_([A-Z]+)\s*=\s*"([a-z]+)"', sources['RemoteWebView']))
     assert set(constants) == {'TV', 'CURSOR', 'SCROLL'}
     defaults = {name: preference_default(sources[name]) for name in sources if name != 'RemoteWebView'}
     rules = {
         'MainActivity': normalization(sources['MainActivity'], 'private String savedNavigationMode()'),
         'WebPopupController': normalization(sources['RemoteWebView'], 'public void setNavigationMode(String mode)'),
-        'MultiWindowActivity': normalization(sources['RemoteWebView'], 'public void setNavigationMode(String mode)'),
     }
     assert 'web.setNavigationMode(savedNavigationMode());' in sources['MainActivity']
-    for name in ('WebPopupController', 'MultiWindowActivity'):
+    for name in ('WebPopupController',):
         assert re.search(r'page\.setNavigationMode\(prefs\.getString\("navigation_mode",\s*'
                          r'RemoteWebView\.MODE_[A-Z]+\)\);', sources[name])
     checks = 0

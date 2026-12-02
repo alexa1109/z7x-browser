@@ -127,6 +127,65 @@ def navigation_direction(active, target):
     return (20 if dy > 0 else 19) if abs(dy) > 10 else (22 if dx > 0 else 21)
 
 
+def initial_page_observation(nodes, original_url):
+    """Return only structural restoration evidence, never addresses or text."""
+    addresses = [n.get('text', '') for n in nodes
+                 if re.match(r'https?://', n.get('text', ''), re.I)]
+    markers = ('管理快捷入口', '调整首页布局')
+    homepage_matches = sum(any(n.get('text') == label for n in nodes) for label in markers)
+    dialogs = len(titles(nodes))
+    exact_matches = sum(value == original_url for value in addresses) if original_url else 0
+    matched = (addresses == [original_url] if original_url else homepage_matches == len(markers))
+    return {'matched': not dialogs and matched, 'native_dialog_count': dialogs,
+            'native_address_count': len(addresses), 'exact_address_matches': exact_matches,
+            'homepage_marker_matches': homepage_matches}
+
+
+def await_initial_page(read_ui, original_url, observations, timeout=15,
+                       monotonic=time.monotonic, sleep=time.sleep):
+    """Require two consecutive exact native read-backs within a bounded wait."""
+    started, consecutive, attempt = monotonic(), 0, 0
+    while True:
+        attempt += 1
+        observation = initial_page_observation(read_ui(), original_url)
+        consecutive = consecutive + 1 if observation['matched'] else 0
+        observations.append({'attempt': attempt, **observation,
+                             'consecutive_matches': consecutive})
+        # Keep diagnostics bounded even if UI reads are unusually fast.
+        if len(observations) > 32:
+            del observations[:-32]
+        remaining = timeout - (monotonic() - started)
+        if consecutive >= 2 and remaining >= 0:
+            return
+        if remaining <= 0:
+            raise AssertionError('Initial page exact read-back timed out')
+        sleep(min(.15, remaining))
+
+
+def cleanup_step(result, errors, step, operation):
+    """Record each cleanup result without exposing arbitrary exception text."""
+    detail = {'step': step}
+    try:
+        operation()
+    except Exception as error:
+        reasons = {
+            'Initial page exact read-back timed out': 'initial_page_exact_readback_timeout',
+            'Unexpected dialog left untouched': 'unexpected_dialog_preserved',
+            'Owned tools dialog remained after one Back; left untouched': 'owned_tools_dialog_still_open',
+            'Owned find dialog remained after two bounded Back events': 'owned_find_dialog_still_open',
+            'Owned page did not report expected session/navigation state': 'owned_cookie_probe_timeout',
+            'ADB operation failed; private output omitted': 'adb_nonzero',
+        }
+        detail.update(status='FAIL', error_type=type(error).__name__,
+                      failure_reason=reasons.get(str(error), 'operation_exception'))
+        result.setdefault('cleanup_steps', []).append(detail)
+        errors.append(step)
+        return False
+    detail['status'] = 'PASS'
+    result.setdefault('cleanup_steps', []).append(detail)
+    return True
+
+
 class Fixture:
     def __init__(self):
         self.run = 'qa-common-' + secrets.token_hex(8)
@@ -298,11 +357,79 @@ def host_self_test():
         summary = safe_focus_summary(nodes)
         assert summary['focused_kind'] == 'Other' and sensitive not in json.dumps(summary)
         assert NAVIGATION_LIMIT == 20 and STALLED_FOCUS_LIMIT == 3
+
+        def restore_nodes(*texts, dialog=None):
+            values = [ET.Element('node', {'class': 'android.widget.TextView', 'text': text})
+                      for text in texts]
+            if dialog:
+                values.append(ET.Element('node', {'resource-id': 'android:id/alertTitle',
+                                                  'text': dialog}))
+            return values
+
+        original = 'http://127.0.0.1:43123/' + sensitive
+        correct, wrong = restore_nodes(original), restore_nodes(original + '/different')
+        clock, observations = [0.], []
+
+        def tick(delay):
+            clock[0] += delay
+
+        sequence = iter([wrong, correct, wrong, correct, correct])
+        await_initial_page(lambda: next(sequence), original, observations,
+                           monotonic=lambda: clock[0], sleep=tick)
+        assert len(observations) == 5 and observations[-1]['consecutive_matches'] == 2
+        assert sensitive not in json.dumps(observations)
+        for rejected in (wrong, restore_nodes(original, original),
+                         restore_nodes(original, dialog='unexpected'), []):
+            clock[0] = 0.; failed_observations = []
+            try:
+                await_initial_page(lambda: rejected, original, failed_observations, timeout=.3,
+                                   monotonic=lambda: clock[0], sleep=tick)
+            except AssertionError as error:
+                assert str(error) == 'Initial page exact read-back timed out'
+            else:
+                raise AssertionError('Inexact or blocked restoration incorrectly passed')
+            assert not failed_observations[-1]['matched']
+        assert initial_page_observation(restore_nodes('管理快捷入口', '调整首页布局'), None)['matched']
+        assert not initial_page_observation(restore_nodes('管理快捷入口'), None)['matched']
+        assert not initial_page_observation(restore_nodes('管理快捷入口', '调整首页布局',
+                                                          dialog='unexpected'), None)['matched']
+        clock[0] = 0.
+
+        def late_read():
+            clock[0] += .2
+            return correct
+
+        try:
+            await_initial_page(late_read, original, [], timeout=.3,
+                               monotonic=lambda: clock[0], sleep=tick)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('Read-back after deadline incorrectly passed')
+        cleanup_result, cleanup_errors = {}, []
+
+        def failed_cleanup():
+            raise AssertionError('Initial page exact read-back timed out')
+
+        assert not cleanup_step(cleanup_result, cleanup_errors, 'reopen_initial_page', failed_cleanup)
+        assert cleanup_result['cleanup_steps'][0]['failure_reason'] == 'initial_page_exact_readback_timeout'
+        assert cleanup_errors == ['reopen_initial_page']
+        assert cleanup_step(cleanup_result, cleanup_errors, 'remove_owned_reverse', lambda: None)
+
+        def private_failure():
+            raise RuntimeError(sensitive)
+
+        assert not cleanup_step(cleanup_result, cleanup_errors, 'private_failure', private_failure)
+        assert sensitive not in json.dumps(cleanup_result)
         return ['host fixture sets scoped HttpOnly cookie, retains it across pages and expires only its own cookie',
                 'owned paths, no-store responses, redirects and exactly three DOM find matches',
                 'native status parser excludes DOM text and rejects unexpected dialogs',
                 'empty editor and selected-list focus, observed directional geometry, bounded navigation constants',
-                'diagnostics contain only allowlisted control types and structural focus paths, excluding values and attributes']
+                'diagnostics contain only allowlisted control types and structural focus paths, excluding values and attributes',
+                'restoration waits for two consecutive exact native addresses and resets after a mismatch',
+                'inexact, duplicate, missing or dialog-blocked addresses and incomplete homepage markers fail closed',
+                'restoration timeout and late success remain failures with bounded value-free observations',
+                'cleanup records step-specific failures, successful independent steps and sanitized exception categories']
     finally:
         fixture.close()
 
@@ -503,6 +630,36 @@ def main():
         result['checks'].append(label)
         print('PASS: ' + label, flush=True)
 
+    def dismiss_cleanup_dialog():
+        nodes = ui()
+        if titles(nodes) == [FIND]:
+            dismiss_owned_find()
+        elif titles(nodes) and all('浏览工具' in t for t in titles(nodes)):
+            key(4)
+            if titles(ui()):
+                raise AssertionError('Owned tools dialog remained after one Back; left untouched')
+        elif titles(nodes):
+            raise AssertionError('Unexpected dialog left untouched')
+
+    def expire_cleanup_cookie():
+        if cookie_possible:
+            before = fixture.snapshot('probe').get('visit', 0)
+            open_page('logout')
+            await_page('probe', False, before)
+        result['owned_cookie_cleanup_confirmed'] = True
+
+    def restore_initial_page():
+        result['initial_page_restore_method'] = 'exact_original_url' if original_url else 'native_home'
+        if original_url:
+            adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity',
+                '-a', 'android.intent.action.VIEW', '-d', original_url)
+        else:
+            tools('返回主页')
+        observations = result.setdefault('initial_page_restore_observations', [])
+        await_initial_page(ui, original_url, observations)
+        # Set this only after the final exact native read-back succeeded.
+        result['initial_page_reopened'] = True
+
     try:
         if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
             raise AssertionError('Actual emulator required; no navigation attempted')
@@ -568,46 +725,24 @@ def main():
     finally:
         cleanup = []
         if navigation_started:
-            try:
-                nodes = ui()
-                if titles(nodes) == [FIND]:
-                    dismiss_owned_find()
-                elif titles(nodes) and all('浏览工具' in t for t in titles(nodes)):
-                    key(4)
-                    if titles(ui()):
-                        raise AssertionError('Owned tools dialog remained after one Back; left untouched')
-                elif titles(nodes):
-                    raise AssertionError('Unexpected dialog left untouched')
-                if cookie_possible:
-                    before = fixture.snapshot('probe').get('visit', 0)
-                    open_page('logout')
-                    await_page('probe', False, before)
-                result['owned_cookie_cleanup_confirmed'] = True
-                if original_url:
-                    adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity',
-                        '-a', 'android.intent.action.VIEW', '-d', original_url)
+            result['initial_page_reopened'] = False
+            if cleanup_step(result, cleanup, 'dismiss_owned_dialog', dismiss_cleanup_dialog):
+                if cleanup_step(result, cleanup, 'expire_owned_cookie', expire_cleanup_cookie):
+                    cleanup_step(result, cleanup, 'reopen_initial_page', restore_initial_page)
                 else:
-                    tools('返回主页')
-                nodes = ui()
-                result['initial_page_reopened'] = (any(n.get('text') == original_url for n in nodes)
-                    if original_url else all(any(n.get('text') == label for n in nodes)
-                    for label in ('管理快捷入口', '调整首页布局')))
-                if not result['initial_page_reopened']:
-                    raise AssertionError('Initial page read-back failed')
-            except Exception:
-                cleanup.append('dismiss owned dialog, expire owned cookie, reopen original page')
+                    result['cleanup_steps'].append({'step': 'reopen_initial_page',
+                        'status': 'SKIPPED_DEPENDENCY', 'blocked_by': 'expire_owned_cookie'})
+            else:
+                result['cleanup_steps'].extend({'step': step, 'status': 'SKIPPED_DEPENDENCY',
+                    'blocked_by': 'dismiss_owned_dialog'} for step in ('expire_owned_cookie', 'reopen_initial_page'))
         if reverse:
-            try:
-                adb('reverse', '--remove', 'tcp:' + str(fixture.port))
-            except Exception:
-                cleanup.append('remove owned adb reverse')
+            cleanup_step(result, cleanup, 'remove_owned_adb_reverse',
+                         lambda: adb('reverse', '--remove', 'tcp:' + str(fixture.port)))
         if verified:
-            try:
-                adb('shell', 'rm', '-f', dump)
-            except Exception:
-                cleanup.append('remove owned temporary UI dump')
+            cleanup_step(result, cleanup, 'remove_owned_temporary_ui_dump',
+                         lambda: adb('shell', 'rm', '-f', dump))
         if fixture:
-            fixture.close()
+            cleanup_step(result, cleanup, 'close_owned_fixture', fixture.close)
         result['cleanup_errors'] = cleanup
         if cleanup:
             result['result'] = 'FAIL'

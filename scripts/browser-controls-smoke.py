@@ -6,8 +6,11 @@ layout and phone sessions are preserved. Tab create/close is excluded because
 closing overwrites recently-closed data with no reversible public UI method.
 Phone transport is adb forward, not a real Wi-Fi/mobile-browser acceptance test.
 Pairing code, address and token remain in memory, never in reports/screenshots.
+--only-phone explicitly excludes tabs/layout/shortcut CRUD and inherits no checks.
 Physical devices require --physical-device. Start only on the homepage or a
 localhost fixture; this flag does not permit replacing an existing public page.
+An independent progress JSON records only generated QA markers, phases and counts;
+it is not a formal result or proof that generated shortcut candidates were saved.
 """
 import argparse
 import hashlib
@@ -27,15 +30,147 @@ ADB = ROOT / '.toolchain/sdk/platform-tools/adb.exe'
 OUT = ROOT / 'build/device-checks'
 
 
+def await_exact_native_text(read_editor, previous, expected, observation, *, now=None, sleep=None):
+    """Wait at most five seconds for one already-sent update; never resend it.
+
+    Every read must pass the caller's unchanged ownership/focus guard. Only the
+    immediately previous legal value may lag behind the exact expected value.
+    """
+    now, sleep = now or time.monotonic, sleep or time.sleep
+    started = now()
+    deadline = started + 5
+    observation.update({'budget_seconds': 5, 'previous_length': len(previous),
+                        'expected_length': len(expected), 'reads': 0,
+                        'previous_value_reads': 0, 'observed_length': None,
+                        'exact': False, 'guard_failed': False,
+                        'unexpected_value': False, 'deadline_exceeded': False,
+                        'elapsed_seconds': 0})
+    while now() < deadline:
+        try:
+            observed = read_editor()
+        except Exception:
+            observation['guard_failed'] = True
+            observation['elapsed_seconds'] = round(now() - started, 3)
+            raise
+        completed = now()
+        observation['reads'] += 1
+        observation['observed_length'] = len(observed)
+        observation['elapsed_seconds'] = round(completed - started, 3)
+        if completed >= deadline:
+            observation['deadline_exceeded'] = True
+            break
+        if observed == expected:
+            observation['exact'] = True
+            return observed
+        if observed != previous:
+            observation['unexpected_value'] = True
+            raise AssertionError('Paced native text has an unexpected value; no save submitted')
+        observation['previous_value_reads'] += 1
+        remaining = deadline - now()
+        if remaining > 0:
+            sleep(min(.1, remaining))
+    observation['deadline_exceeded'] = True
+    raise AssertionError('Paced native text did not reach the exact value within five seconds; no save submitted')
+
+
+def native_page_nodes(nodes):
+    """Exclude WebView/DOM descendants from initial-surface evidence."""
+    excluded = {id(child) for node in nodes if node.get('class', '').endswith('WebView')
+                for child in node.iter('node')}
+    return [node for node in nodes if id(node) not in excluded]
+
+
+def phone_initial_page(nodes):
+    """Capture a unique localhost native address or both native home markers."""
+    nodes = native_page_nodes(nodes)
+    if any(n.get('resource-id', '').endswith('/alertTitle') for n in nodes):
+        raise AssertionError('Existing native dialog preserved; phone-only preflight stopped')
+    addresses = [n.get('text', '') for n in nodes if re.match(r'https?://', n.get('text', ''), re.I)]
+    if len(addresses) == 1 and urlsplit(addresses[0]).hostname in ('localhost', '127.0.0.1'):
+        return {'url': addresses[0]}
+    markers = ('管理快捷入口', '调整首页布局')
+    if not addresses and all(any(n.get('text') == marker for n in nodes) for marker in markers):
+        return {'url': None}
+    raise AssertionError('Phone-only preflight requires one localhost native address or both homepage markers')
+
+
+def await_phone_initial_page(read_ui, original, observations, *, now=None, sleep=None):
+    """Confirm the captured native surface twice before a 15-second deadline."""
+    now, sleep = now or time.monotonic, sleep or time.sleep
+    started = now()
+    deadline, consecutive, attempt = started + 15, 0, 0
+    while now() < deadline:
+        nodes = native_page_nodes(read_ui())
+        completed = now()
+        attempt += 1
+        addresses = [n.get('text', '') for n in nodes if re.match(r'https?://', n.get('text', ''), re.I)]
+        dialogs = sum(n.get('resource-id', '').endswith('/alertTitle') for n in nodes)
+        markers = sum(any(n.get('text') == marker for n in nodes)
+                      for marker in ('管理快捷入口', '调整首页布局'))
+        exact = sum(address == original['url'] for address in addresses) if original['url'] else 0
+        matched = (addresses == [original['url']] if original['url'] else not addresses and markers == 2)
+        in_budget = completed < deadline
+        consecutive = consecutive + 1 if matched and not dialogs and in_budget else 0
+        observations.append({'attempt': attempt, 'elapsed_seconds': round(completed - started, 3),
+                             'native_dialog_count': dialogs, 'native_address_count': len(addresses),
+                             'exact_address_matches': exact, 'homepage_marker_matches': markers,
+                             'within_budget': in_budget, 'consecutive_matches': consecutive})
+        if len(observations) > 32:
+            del observations[:-32]
+        if not in_budget:
+            break
+        if consecutive >= 2:
+            return
+        remaining = deadline - now()
+        if remaining > 0:
+            sleep(min(.15, remaining))
+    raise AssertionError('Phone-only initial page exact read-back timed out')
+
+
+def progress_snapshot(run, port, checkpoint, stage, sequence, check_count, skip_count,
+                      tab_count, shortcut_count, layout_captured, cleanup_in_progress):
+    """Build a value-free checkpoint without user URLs, entries or pairing data."""
+    if not re.fullmatch(r'qa-[0-9a-f]{10}', run):
+        raise ValueError('Invalid generated QA run marker')
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        raise ValueError('Invalid loopback fixture port')
+    for count in (sequence, check_count, skip_count, tab_count, shortcut_count):
+        if count is not None and (type(count) is not int or not 0 <= count <= 10000):
+            raise ValueError('Invalid progress count')
+    stages = {'started', 'read original tabs', 'read original shortcuts', 'read original layout',
+              'change layout', 'verify changed layout', 'restore layout', 'add QA shortcuts',
+              'edit QA shortcut', 'reorder QA shortcuts', 'open QA shortcut', 'phone controls',
+              'main assertions complete; verifying cleanup'}
+    checkpoints = {'started', 'fixture_ready', 'baseline_tabs', 'baseline_shortcuts',
+                   'baseline_layout', 'business_pass', 'assertions_failed', 'cleanup_started',
+                   'formal_result_written'}
+    return {'schema': 'browser-controls-progress-v1', 'qa_run': run,
+            'qa_generated_name_candidates': [run + '-A', run + '-B', run + '-Edited'],
+            'candidate_rule': 'Verify exact title and owned loopback URL before any recovery deletion',
+            'loopback_port': port, 'sequence': sequence,
+            'checkpoint': checkpoint if checkpoint in checkpoints else 'other',
+            'phase': stage if stage in stages else 'other',
+            'phase_semantics': 'Last persisted checkpoint; an in-flight operation may differ',
+            'passed_check_count': check_count, 'skipped_check_count': skip_count,
+            'baseline_tab_count': tab_count, 'baseline_shortcut_count': shortcut_count,
+            'layout_baseline_captured': bool(layout_captured),
+            'cleanup_in_progress': bool(cleanup_in_progress),
+            'formal_result_written': checkpoint == 'formal_result_written'}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
     parser.add_argument('--physical-device', action='store_true',
                         help='Explicitly allow native UI testing on a physical device')
     parser.add_argument('--output-prefix', default='')
+    parser.add_argument('--only-phone', action='store_true',
+                        help='Fresh phone-only checks; exclude tabs/layout/shortcuts and inherit no checks')
     parser.add_argument('--resume-phone', action='store_true',
-                        help='Resume only a proven phone-menu driver interruption, retaining its archived checks')
+                        help='Historical v1.3.4-only resume; not applicable to v1.3.7 or new test prefixes')
     args = parser.parse_args()
+    if args.only_phone and args.resume_phone:
+        parser.error('--only-phone cannot inherit historical --resume-phone checks')
     physical_device = not args.serial.startswith('emulator-')
     if physical_device and not args.physical_device:
         raise RuntimeError('Physical-device UI testing requires --physical-device')
@@ -46,6 +181,8 @@ def main():
     names = [run + '-A', run + '-B', run + '-Edited']
     state, lock = {}, threading.Lock()
     result = {'serial': args.serial, 'physical_device': physical_device,
+              'scope': 'phone-only' if args.only_phone else 'full-controls',
+              'whole_controls_suite': not args.only_phone, 'checks_inherited': False,
               'result': 'FAIL', 'checks': [], 'skipped': [],
               'coverage_limits': ['local fixture only; original homepage or localhost page required',
                                   'physical devices require explicit --physical-device',
@@ -53,7 +190,28 @@ def main():
                                   'tab creation/closing excluded to preserve recently-closed data']}
     base = [str(ADB), '-s', args.serial]
     reverse_added, phone_started = False, False
+    original_phone_page = phone_probe = None
     forward_port = original_columns = baseline_shortcuts = baseline_tabs = original_url = None
+    port, progress_sequence = None, 0
+    progress_path = OUT / (args.output_prefix + 'browser-controls-progress.json')
+
+    def progress(checkpoint):
+        nonlocal progress_sequence
+        progress_sequence += 1
+        try:
+            value = progress_snapshot(run, port, checkpoint, result.get('stage', 'started'),
+                progress_sequence, len(result['checks']), len(result['skipped']),
+                len(baseline_tabs[0]) if baseline_tabs is not None else None,
+                len(baseline_shortcuts) if baseline_shortcuts is not None else None,
+                original_columns is not None, result.get('cleanup_in_progress', False))
+            temporary = progress_path.with_suffix(progress_path.suffix + '.tmp')
+            temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+            temporary.replace(progress_path)
+        except Exception as error:
+            # Progress I/O must not change business assertions or cleanup behavior.
+            result.setdefault('progress_write_error_types', []).append(type(error).__name__)
+
+    progress('started')
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_): pass
@@ -99,6 +257,7 @@ def main():
     port = server.server_address[1]
     fixture = 'http://127.0.0.1:' + str(port) + '/' + run
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    progress('fixture_ready')
 
     def adb(*parts):
         completed = subprocess.run(base + list(parts), capture_output=True, timeout=35)
@@ -356,17 +515,25 @@ def main():
             key(67); time.sleep(.04)
         if read_editor() != '':
             raise AssertionError('Owned shortcut field did not clear; no replacement submitted')
-        expected = ''
-        for character in value:
-            observed = read_editor()
-            if observed != expected:
-                observation['observed_length'] = len(observed)
+        previous = expected = ''
+        waits = observation.setdefault('readback_waits', [])
+
+        def await_value(final=False):
+            sample = {'prefix_length': len(expected), 'final': final}
+            waits.append(sample)
+            try:
+                return await_exact_native_text(read_editor, previous, expected, sample)
+            except Exception:
+                observation['observed_length'] = sample['observed_length']
                 observation['verified_prefix_length'] = len(expected)
-                raise AssertionError('Paced native text prefix differs; no save submitted')
+                raise
+
+        for character in value:
+            await_value()
             adb('shell', 'input', 'text', character)
-            expected += character
+            previous, expected = expected, expected + character
             time.sleep(.04)
-        observed = read_editor()
+        observed = await_value(final=True)
         observation['observed_length'] = len(observed)
         observation['exact_final'] = observed == value
         if observed != value:
@@ -468,6 +635,7 @@ def main():
 
     def passed(label):
         result['checks'].append(label)
+        progress('business_pass')
         print('PASS: ' + label, flush=True)
 
     def await_page(path, predicate=lambda s: True):
@@ -479,16 +647,21 @@ def main():
         raise AssertionError('Local fixture navigation/scroll state did not arrive')
 
     def phone_checks():
-        nonlocal phone_started, forward_port
+        nonlocal phone_started, forward_port, phone_probe
         result['substage'] = 'phone controls: open native settings entry'
         dismiss_dialogs()
-        label = action(26, '手机遥控', activate=False)
+        label = action(25, '手机遥控', activate=False)
         if '已开启' in label:
             key(4)
             result['skipped'].append('existing phone session preserved; pairing/actions/stop skipped')
+            result['existing_phone_session_preserved'] = True
+            if args.only_phone:
+                raise AssertionError('Existing phone session preserved; phone-only coverage not run')
             return
         key(23)
         phone_started = True
+        result['created_phone_session'] = True
+        result['substage'] = 'phone controls: read created session and create owned forward'
         text = '\n'.join(n.get('text', '') for n in ui())
         address = re.search(r'http://(?:\d{1,3}\.){3}\d{1,3}:\d+/', text)
         pairing = re.search(r'一次性配对码：\s*(\d{8})', text)
@@ -511,6 +684,8 @@ def main():
             finally:
                 connection.close()
 
+        phone_probe = lambda: request('/')
+        result['substage'] = 'phone controls: HTML unauthenticated guard and pairing'
         status, page = request('/')
         if status != 200 or b'name=\'viewport\'' not in page or b'data-action=' not in page: raise AssertionError('Phone HTML did not load')
         status, _ = request('/action', {'action': 'pagedown', 'value': ''})
@@ -525,41 +700,80 @@ def main():
             status, _ = request('/action', {'action': name, 'value': value}, token)
             if status != 200: raise AssertionError('Paired phone command rejected: ' + name)
 
+        result['substage'] = 'phone controls: address and page-down telemetry'
         send('address', fixture + '-phone')
         await_page('/' + run + '-phone')
         send('pagedown')
         await_page('/' + run + '-phone', lambda s: s.get('y', 0) > 100)
         passed('paired phone address opens the fixture and Page Down actually scrolls it')
+        result['substage'] = 'phone controls: foreground native Menu and Back'
         send('menu')
         if not any('浏览工具' in n.get('text', '') for n in ui()): raise AssertionError('Phone Menu did not open native tools')
         send('back')
         if any('浏览工具' in n.get('text', '') for n in ui()): raise AssertionError('Phone Back did not close native tools')
         passed('paired phone Menu/Back reach the foreground native dialog')
+        result['substage'] = 'phone controls: focused native address text'
         action(0, '输入网址 / 搜索')
         send('text', fixture + '-text')
         node = focused()
         if node is None or node.get('class') != 'android.widget.EditText' or node.get('text') != fixture + '-text': raise AssertionError('Phone text did not update the native address editor')
         send('back')
         passed('paired phone text targets the focused native editor')
-        action(26, '手机遥控设置')
-        activate_text('停止手机遥控')
+        result['substage'] = 'phone controls: stop created session and verify closed listener'
+        stop_owned_phone()
+        passed('stopping the created phone session closes its listener')
+
+    def stop_owned_phone():
+        nonlocal phone_started
+        if not phone_started:
+            return
+        if not result.get('created_phone_native_disabled_confirmed'):
+            dismiss_dialogs()
+            action(25, '手机遥控设置')
+            activate_text('停止手机遥控')
+            label = action(25, '手机遥控', activate=False)
+            key(4)
+            if '已开启' in label:
+                raise AssertionError('Created phone session still enabled after cleanup')
+            result['created_phone_native_disabled_confirmed'] = True
+        if phone_probe is not None:
+            try:
+                phone_probe()
+            except (OSError, http.client.HTTPException) as error:
+                expected_close = (ConnectionRefusedError, ConnectionResetError,
+                                  ConnectionAbortedError, BrokenPipeError, http.client.RemoteDisconnected)
+                if args.only_phone and not isinstance(error, expected_close):
+                    raise AssertionError('Phone-only listener closure transport was not confirmed') from None
+                result['created_phone_listener_closed_confirmed'] = True
+            else:
+                raise AssertionError('Stopped phone session still serves requests')
         phone_started = False
-        try: request('/')
-        except (OSError, http.client.HTTPException): passed('stopping the created phone session closes its listener')
-        else: raise AssertionError('Stopped phone session still serves requests')
+        result['created_phone_session_stopped'] = True
 
     try:
         adb('reverse', 'tcp:' + str(port), 'tcp:' + str(port))
         reverse_added = True
         adb('shell', 'am', 'start', '-W', '-n', 'com.lantern.tvbrowser/.MainActivity')
         wait_window()
-        addresses = [n.get('text', '') for n in ui() if n.get('text', '').startswith(('http://', 'https://'))]
-        if len(addresses) == 1:
-            if urlsplit(addresses[0]).hostname not in ('127.0.0.1', 'localhost'):
-                raise AssertionError('Start this isolated test on the homepage or a local fixture; current page was not changed')
-            original_url = addresses[0]
+        initial_nodes = ui()
+        if args.only_phone:
+            original_phone_page = phone_initial_page(initial_nodes)
+            original_url = original_phone_page['url']
+            result['initial_native_page_restored'] = False
+            result['initial_surface'] = 'localhost-address' if original_url else 'homepage'
+            result['coverage_limits'].append('phone-only scope; no tabs/layout/shortcut checks inherited; original scroll/history not restored')
+        else:
+            addresses = [n.get('text', '') for n in initial_nodes if n.get('text', '').startswith(('http://', 'https://'))]
+            if len(addresses) == 1:
+                if urlsplit(addresses[0]).hostname not in ('127.0.0.1', 'localhost'):
+                    raise AssertionError('Start this isolated test on the homepage or a local fixture; current page was not changed')
+                original_url = addresses[0]
         crash_before = adb('shell', 'dumpsys', 'dropbox', '--print', 'data_app_crash').count(b'Package: com.lantern.tvbrowser')
-        if args.resume_phone:
+        if args.only_phone:
+            result['skipped'].extend(['tab manager/switching excluded by --only-phone',
+                                      'homepage layout excluded by --only-phone',
+                                      'shortcut CRUD/order excluded by --only-phone; no previous checks inherited'])
+        elif args.resume_phone:
             previous_path = OUT / (args.output_prefix + 'browser-controls-result.json')
             prior = json.loads(previous_path.read_text(encoding='utf-8'))
             required = [
@@ -586,6 +800,7 @@ def main():
             if archive.exists(): raise AssertionError('Do not overwrite the original interruption report')
             archive.write_text(json.dumps(prior, ensure_ascii=False, indent=2), encoding='utf-8')
             result['checks'] = list(required)
+            result['checks_inherited'] = True
             result['skipped'] = list(prior.get('skipped', []))
             result['installed_sha256'] = installed
             result['resumed_from'] = {'report': archive.name, 'prior_checks': len(required),
@@ -595,6 +810,7 @@ def main():
             result['stage'] = 'read original tabs'
             baseline_tabs = tabs()
             result['original_tab_count'] = len(baseline_tabs[0])
+            progress('baseline_tabs')
             passed('native tab manager has a readable current selection and bounded tab count')
             if len(baseline_tabs[0]) > 1 and all(
                     '新标签页' in label or label.split('\n')[-1] in ('127.0.0.1', 'localhost')
@@ -611,10 +827,12 @@ def main():
             key(4)
             result['stage'] = 'read original shortcuts'
             baseline_shortcuts = manager()
+            progress('baseline_shortcuts')
             if any(e.split('\n')[0] in names for e in baseline_shortcuts): raise AssertionError('Generated shortcut names collide')
             key(4)
             result['stage'] = 'read original layout'
             original_columns = columns()
+            progress('baseline_layout')
             alternative = 2 if original_columns != 2 else 4
             result['stage'] = 'change layout'
             columns(alternative)
@@ -659,6 +877,7 @@ def main():
             else: result['skipped'].append('fewer than two free shortcut slots; CRUD skipped without deleting user entries')
         result['stage'] = 'phone controls'
         phone_checks()
+        result['substage'] = 'phone controls: compare browser crash records'
         crash_after = adb('shell', 'dumpsys', 'dropbox', '--print', 'data_app_crash').count(b'Package: com.lantern.tvbrowser')
         result['new_crash_records'] = crash_after - crash_before
         if crash_after > crash_before: raise AssertionError('New browser crash during controls tests')
@@ -669,15 +888,20 @@ def main():
         result['failure_stage'] = result.get('stage')
         result['failure_substage'] = result.get('substage')
         result['error'] = str(error) if isinstance(error, (AssertionError, RuntimeError)) else type(error).__name__
+        progress('assertions_failed')
     finally:
         result['cleanup_in_progress'] = True
+        progress('cleanup_started')
         cleanup_errors = []
+        phone_cleanup = result.setdefault('phone_only_cleanup_steps', []) if args.only_phone else None
         if phone_started:
             try:
-                dismiss_dialogs()
-                action(26, '手机遥控设置')
-                activate_text('停止手机遥控')
+                stop_owned_phone()
             except Exception: cleanup_errors.append('stop only the phone session created by this run')
+        if phone_cleanup is not None:
+            phone_cleanup.append({'step': 'created phone session',
+                                  'status': ('PASS' if result.get('created_phone_session_stopped') else 'FAIL')
+                                  if result.get('created_phone_session') else 'NOT_CREATED'})
         if baseline_shortcuts is not None:
             try:
                 entries = manager()
@@ -705,7 +929,22 @@ def main():
                 else: key(4)
                 result['original_tab_selection_restored'] = True
             except Exception: cleanup_errors.append('restore original tab selection')
-        if original_url:
+        if args.only_phone and original_phone_page is not None:
+            try:
+                dismiss_dialogs()
+                if original_url:
+                    adb('shell', 'am', 'start', '-W', '-n', 'com.lantern.tvbrowser/.MainActivity', '-a', 'android.intent.action.VIEW', '-d', original_url)
+                    wait_window()
+                else:
+                    home()
+                observations = result.setdefault('initial_native_page_restore_observations', [])
+                await_phone_initial_page(ui, original_phone_page, observations)
+                result['initial_native_page_restored'] = True
+                phone_cleanup.append({'step': 'initial native page', 'status': 'PASS'})
+            except Exception:
+                cleanup_errors.append('restore and confirm initial native phone-only page')
+                phone_cleanup.append({'step': 'initial native page', 'status': 'FAIL'})
+        elif original_url:
             try:
                 dismiss_dialogs()
                 adb('shell', 'am', 'start', '-W', '-n', 'com.lantern.tvbrowser/.MainActivity', '-a', 'android.intent.action.VIEW', '-d', original_url)
@@ -717,13 +956,22 @@ def main():
             ('remove adb reverse', lambda: adb('reverse', '--remove', 'tcp:' + str(port)) if reverse_added else None),
             ('remove UI dump', lambda: adb('shell', 'rm', '-f', '/sdcard/browser-controls-qa.xml')),
             ('stop local fixture', server.shutdown), ('close local fixture', server.server_close)]:
-            try: fn()
-            except Exception: cleanup_errors.append(label)
+            try:
+                fn()
+                if phone_cleanup is not None:
+                    owned = (forward_port is not None if label == 'remove adb forward' else
+                             reverse_added if label == 'remove adb reverse' else True)
+                    phone_cleanup.append({'step': label, 'status': 'PASS' if owned else 'NOT_CREATED'})
+            except Exception:
+                cleanup_errors.append(label)
+                if phone_cleanup is not None:
+                    phone_cleanup.append({'step': label, 'status': 'FAIL'})
         if cleanup_errors:
             result['cleanup_errors'] = cleanup_errors
             result['result'] = 'FAIL'
         result['cleanup_in_progress'] = False
         (OUT / (args.output_prefix + 'browser-controls-result.json')).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+        progress('formal_result_written')
         print(json.dumps({'result': result['result'], 'checks': len(result['checks']), 'skipped': result['skipped'], 'cleanup_errors': cleanup_errors}, ensure_ascii=False), flush=True)
     if result['result'] != 'PASS': raise SystemExit(1)
 
