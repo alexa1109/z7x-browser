@@ -18,7 +18,7 @@
 | `native-google-r1-result.json` | 显式旧 Google 名称 create 时 illegal_argument、零帧；无运行时 codec 清单，不能推出所有软件 AVC 解码器不存在 | `a67d9b6bcebc57fbf9593eab62ecaee1179211e75c9b25d6e12fce21860fb599` |
 | `build/private/native-codec-probe/native-vendor-long-cold-r2-result.json` | 同次启动、framework fresh 成功后；单路 / 三路 PASS，四路旧 id 1 render illegal_state、stopFailed，其余三路真实输出 / GL 消费推进；全部 released，fresh id 4 PASS；无循环、未 EOF、seek 0 | `08b1c75c2d48418cea9e3f66d6ebce03d06fe2a963f998dce002c2273f0c6062` |
 
-生产宿主最后一轮分别通过 Main / Popup 13 场景 / 96 断言和 5 个负对照、Multi 失败生命周期 12 场景 / 66 断言和 9 个负对照、原全屏生命周期 7 场景 / 21 断言、四窗口交接 10 场景 / 61 断言和 5 个负对照，以及弹窗翻页 67 断言和 10 个负对照。9 项基础回归另记；各范围不重复累加。最终本地 `Z7X-Browser-v1.3.6.apk` 为 144366 bytes，SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`；原签名证书 SHA-256 `906d1c954d7d193a083486ec8126e01b4cd8e9d9a43bcaa678b846fa5cb2e463`。已通过安装后 pull 回哈希确认实机候选身份，不声明完整生产实机通过或已上传。
+该轮已安装 APK 构建前的生产宿主分别通过 Main / Popup 13 场景 / 96 断言和 5 个负对照、Multi 失败生命周期 12 场景 / 66 断言和 9 个负对照、原全屏生命周期 7 场景 / 21 断言、四窗口交接 10 场景 / 61 断言和 5 个负对照，以及弹窗翻页 67 断言和 10 个负对照。9 项基础回归另记；各范围不重复累加。该轮已安装 `Z7X-Browser-v1.3.6.apk` 为 144366 bytes，SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`；原签名证书 SHA-256 `906d1c954d7d193a083486ec8126e01b4cd8e9d9a43bcaa678b846fa5cb2e463`。已通过安装后 pull 回哈希确认实机候选身份，不声明完整生产实机通过或稳定发布；修复分支备份另见下表。
 
 短 framework 对照的四路失败与后续驱动错误分别保留；长对照的驱动完成不表示媒体通过，初始单路前置条件失败使其不能隔离并发因素。旧 native 对照同时包含 codec、EGL 与 SurfaceTexture 消费链路，不能从一次失败认定固定并发上限。
 
@@ -27,6 +27,91 @@
 新证据将复现范围收窄到设备原生媒体 / codec 路径；WebView、浏览器布局及短素材循环并非必要条件。不能据此断言固定硬件三路、唯一芯片故障或系统无错误，也不反向修改旧报告的前置条件及失败。
 
 增强版 native 驱动的 32 项宿主自测 PASS、`real_io=0`；Python AST、diff 检查及 Java / APK 隔离构建通过。新版支持 `--media`、`--no-loop`，记录 EOF / seek、GL 心跳 / 独立错误及运行时 codec 清单；缺少所选显式 decoder 时单列 UNSUPPORTED，不计播放 PASS。该行为尚不能反向改写旧 Google 名称报告。冻结 QA APK 为 24967 bytes，SHA-256 `a2cb019da23ed98c8fd7537f5e4708d3eabbca50a1126e8ef0ad233dfc5bef91`；驱动 SHA-256 `fed769a82087ce86d83d70fe40582ad5d563681829c6d85629c093f4ab6d7d08`。这是临时工具身份，不是生产 APK 或实机通过证明。
+
+2026-12-02 凌晨独立终态与备份证据如下；原始文件均保持私有，公开 SHA-256 不代表公开上传了原始报告。onDestroy 源码 / 宿主轮次晚于上述 APK，不能将其结果反写为已安装包的能力。
+
+| 私有报告 | 已确认结果与限制 | SHA-256 |
+| --- | --- | --- |
+| `build/private/repair/host-on-destroy-r3.json` | 五组宿主 PASS；Main / Popup 17 场景 / 259 检查、14 个实际源码负对照；host-only、ADB 0、apk_built=false | `01b834d6658dc2d7afc53b3fe059be44d68ef7ca6409421d50b67a20cc617977` |
+| `build/private/repair/compile-on-destroy-r3.json` | 独立 Java 编译 / Python AST PASS；未构建 APK、无 ADB | `c56c38ab01540d17ac3577d656ab29ab5b2166a5f7cea9b46c260c8cb0b92f03` |
+| `build/device-checks/repair136-final-entry-sim-r1-four-window-result.json` | 原始 FAIL / 7 项检查；与另一 r1 调度区间可能重叠，解释为 UNKNOWN，不作产品结论 | `82bf8b0c1e0298fad68f6dedf9013dcf7c629dd82e37c3768f82a6cab692234a` |
+| `build/device-checks/repair136-entry-simultaneous-r1-four-window-result.json` | 原始 FAIL / 0 项检查；同属调度污染，不据此归因入口或媒体 | `f6d37f91665d58106e9f59087ea9106f0d4f399cdedf0a2c4d001ee38a49afe0` |
+| `build/private/repair/overlapping-production-r1-audit.json` | `UNKNOWN_ORCHESTRATION_CONTAMINATED`；两原始 FAIL 保留，两会话已结束 | `d4dd554fcbaa75880af10999c5e6b14f18dcabb0eaccfb328b3b5153a363486d` |
+| `build/device-checks/repair136-entry-serial-r2-four-window-result.json` | 独立串行原始 FAIL / 16 项检查；释放分项通过、清理错误 0，不合为整套 PASS | `5e76c92200e06ac6162280c27c0fb2b66f2960d3f0c22b487507255a0cbe0b41` |
+| `build/private/repair/production-entry-serial-r2-outcome.json` | exit 1；entry_passed=false、release_passed=true；不由总态外推唯一媒体原因 | `b3795880dc5de0fbb298cdbc350f032fcc47bd4300c2f0dfd65b56caf3c5a97f` |
+| `build/device-checks/repair136-post-four-single-r1-remote-navigation-result.json` | 后续单路原始 FAIL / 0 项检查；与正式新进程单路分别记录，不改写旧末态 | `a5e37be4e1cd24f1d75eec8d7315663b96ae0191380f4bba5d8d9a926e76c220` |
+| `build/device-checks/repair136-process-cold-single-r1-remote-navigation-result.json` | 正式新进程启动单路 FAIL / 0 项检查；末态 pending / error 0 / ready 1，time / decoded 为 0、buffered 0–8 秒 | `908a39d96b7551b90647090db947a8accb2bd73c97dd8c45cd9610d2682614d3` |
+| `build/private/repair/resource-reclaim-force-stop-r1.json` | 原四个登记 client 在 force-stop 后清零；新单路未恢复，不作为正常释放 PASS | `f9bb61b25ae849af88a8a3fbd33c52101d54db8b6774c2e4ea976ebf40a49164` |
+| `build/private/repair/resource-client-audit-r1.json` | 资源审计冻结；尾部 PID / clients=0 均属 finally 清理后观察，不代表失败瞬间 | `f30def1c96df4d577262c2c8addc2bc3dfdf4cf0f123573206110712f030ab52` |
+| `build/private/repair/resource-client-audit-final-receipt.json` | 保留正式 fresh-launch FAIL 及 PID / 资源观察的时间边界；未确定唯一根因 | `194a8c0fb206586c7cc8eed52abc03eb2aa4fdc0cd78ba94fe60875185f35289` |
+| `build/private/repair/git-upload-r1.json` | 修复分支 `repair/1.3.6-lifecycle-20261201` 的 `8e78920` 已推送并远端核验；不包含后续未提交修改，不是稳定 Release | `8583477afebab5c72703a52f3447d9ec555a2777bf70190443abee923e81b6cf` |
+| `build/private/repair/projector-power-key-20261202-r1.json` | 00:34 POWER 后回读 Asleep / Display OFF，仅确认关屏待机 | `ff9637f5a208d214a4712b69e1c6b52f77877f61f560a80f68a39e81d6bc41b1` |
+| `build/private/repair/projector-night-final-state-r1.json` | 00:36 只读查询返回 1、无状态行；不推翻此前待机，也不推断断电或重新 Awake | `7ca2ceec5f6eb596555728ed7e828198b68e440d2faa30e8b076929991e4c038` |
+
+主检查点在 00:29 保存 137 文件源码与未提交 patch、包含修复分支的 Git bundle、旧生产 APK 和 96 份加密原始证据；独立最终增量在 00:38 加密保存 10 份正式终态 / 审计 / 电源 / 独立核验报告。两者均经源码 / ZIP CRC、逐文件 SHA 与 DPAPI 解密读回验证，主快照保持不变，收据 SHA-256 分别为 `e7f2d8309ebf00509d771e5d5e37646ca26c83bd7c68f8ce31d52caf900991ba` 和 `21012561cedaf205e31c820abc9f8263c02123053cea893e1eeffa4086eabd77`。DPAPI 恢复依赖原 Windows 用户 / 配置；原始敏感诊断、签名恢复材料与配置不公开，不能据此保证跨机器恢复。本地项目保留，无稳定 Release、删除项目或 Windows 已关机的完成收据。
+
+2026-12-02 上午的新候选与上述旧实机结果分开：同为 1.3.6 / code 17、144366 bytes，新 APK SHA-256 为 `2d3a1130e2f2417c9dffd02566372c02ef741717656c404c4bf4c494a50b5f68`，原证书仍为 `906d1c954d7d193a083486ec8126e01b4cd8e9d9a43bcaa678b846fa5cb2e463`。Main onDestroy 和 RemoteWebView onPause / onDetachedFromWindow 的清理、super 调用与重入保护已进入该构建；宿主通过及模拟器安装身份不补成媒体 PASS。
+
+| 今日私有报告 | 已确认结果与限制 | SHA-256 |
+| --- | --- | --- |
+| `build/private/repair/build-day-r1.json` | 新候选构建 exit 0；原证书 / APK CRC 通过，无测试伪件；记录四份生产源码哈希，构建收据本身不代表安装或设备验收 | `d70322cd2fc19ac39df921c16c4fd39f35d26debb5f7ecdda40b08f434e8cea9` |
+| `build/private/repair/host-unified-day-r1.json` | 原 8 个 Java 主类与 6 组生命周期入口实际执行 exit 0 / PASS；host-only、ADB 0、前后源码哈希一致 | `864da574b9a5c6a5a6b676c78611c768a531b6006065121ea48086977f517906` |
+| `build/private/repair/host-remote-lifecycle-20261202.json` | 六组宿主 PASS；Remote 专项 8 场景 / 423 检查、14 个实际源码负对照；原 Main 源码保持 | `55e3830fc54cc2a397abfdac060f2f0075c6066df8a4a4c3ddad65d08551884e` |
+| `build/private/repair/compile-remote-lifecycle-20261202.json` | 独立 Java 编译 / Python AST PASS、17 份源、ADB 0；该专项未自行构建 APK | `f39381cfd3b88722a453a481fcf8435b56164c9a836d48b66bca2038b40fc3ed` |
+| `build/private/repair/install-emulator-day-r1.json` | API 28 模拟器安装成功，pull 回与新 APK 完整哈希一致；WebView 66.0.3359.158，未使用物理设备 | `4bae1f9fb65bdedd6ae64f2d73c56b0cf29dafa60a17bdd1ce682f99c5ef5fe6` |
+| `build/private/repair/remote-pid-instrumentation-r1-receipt.json` | 启动后与播放观测结束 / 失败、cleanup 前采样；18 host / 8 mock / 4 mutation 负对照及 AST / JS / diff PASS；legacy pid_after 保留并标阶段 | `0c7e837c3ecef65784bb7e1595f8d1b74268e931a949304e7827e41e990685bf` |
+| `build/device-checks/repair136-day-newapk-single-r1-remote-navigation-result.json` | 新 APK 的 API 28 模拟器单路短基线 PASS / exit 0；时间和 WebKit 解码帧实际增长，非物理设备 | `ea08ec1bc8a03233c5db342bdc4e79d457866383c9aed4fd64b8aa2ee46235ed` |
+| `build/private/repair/emulator-day-single-r1-outcome.json` | 单路正式 outcome 与安装新 APK 身份对应；不代表四窗、实机或长稳通过 | `019642fdda96861fb5da57cfcd73a746e2da3c35d448008590bf45c35b873430` |
+| `build/private/repair/emulator-day-single-r1-review.json` | 独立只读复核 PASS_WITH_SCOPE_LIMITS；实际时间 / 解码帧、测试 PID / cleanup PID 分离及 APK / 四份源码绑定核验通过 | `a77fd0f8e891263605c7a492190ac8decccec7b2900c528b86caacaa96c5544a` |
+| `build/device-checks/repair136-day-newapk-entry-r1-four-window-result.json` | 新 APK 的模拟器入口→同时四窗→正常退出→同 PID Main 恢复及回放路线 33 项 PASS；清理错误 0、未使用 fallback / 默认最终 force-stop | `40b08727a24e2014fdda17e2c541f3982e376f55a71c3a5c9ca6516d29802c2f` |
+| `build/private/repair/emulator-day-entry-r1-outcome.json` | 四窗路线正式 outcome 与原报告 / 新 APK 身份对应；不继承为实机结论 | `ba307238b17cccaa56fad184db71f7ee7523c5d0a9ad540540167f0e8477730b` |
+| `build/private/repair/emulator-day-entry-r1-review.json` | 独立只读复核 PASS_WITH_SCOPE_LIMITS；四路同时 mediaAdvance、入口 / 返回严格帧增量及状态恢复通过；公共窗口各路 decoded delta 未记录，codec 释放未证实 | `97e6475472ae1b84cccda2d53db0173b98c7950641f7dfb0aa428b4772dfc9f2` |
+| `build/private/repair/physical-day-install-r1-outcome.json` | 新 APK 投影仪安装与 pull 回完整哈希一致；本次新启动、API 28 / WebView 66，不单由安装收据判功能通过 | `3d287b57cd8fa3fac3c60816286aca8844a2c83a8377d9a589087975f17a42ab` |
+| `build/device-checks/repair136-day-newapk-physical-single-r1-remote-navigation-result.json` | 本次实机受控单路短基线 2 项 PASS / exit 0；模式恢复、cleanup_errors=[]，记录崩溃前后 0 / 0；非四窗或长稳验收 | `4b43d7004744a9a07431493095b9e8b4c24ddb9638a01eca45f39d6879b51f20` |
+| `build/private/repair/day-newapk-physical-single-r1-outcome.json` | 正式单路 outcome 绑定新 APK、安装与原报告；不替代独立的实机入口 / 四窗结果 | `a26ce939d9aaa090c888aba6ee1c68dc227ae2d2eeb6abc9187fa0e23edf1a29` |
+| `build/private/repair/physical-day-single-r1-review.json` | 独立只读复核 PASS_WITH_SCOPE_LIMITS；实际时间 / WebKit 解码帧增长、PID 阶段及拉回 APK / 四份源码绑定通过，不推论 codec 回收 | `d4457e7fcff2896d6b71c8a1c929d4e549229da76b5eb1a88640dfb4d1a815e7` |
+| `build/device-checks/repair136-day-newapk-physical-entry-r1-four-window-result.json` | 新 APK 实机正式 FAIL / exit 1，19 条已完成检查含退出恢复项；simultaneous_video_tested=true 只表示尝试，共同推进未通过 | `d3530f9bb61e8c248c4b2959940ab164ecccdcdf4b048c7c01a8b3a13291646d` |
+| `build/private/repair/day-newapk-physical-entry-r1-outcome.json` | 正式 entry outcome 绑定新 APK / 原报告，保留四路 FAIL 与正常退出恢复分项 PASS | `1860bed49bf3ea23d0ffcf9d9d506b2c322e7a2010ba349c7d74364fc9ea547f` |
+| `build/private/repair/physical-day-entry-r1-review.json` | 独立只读复核：`/3` error3 / paused / frame312 不动，另三路仍 +12 帧；正常同 PID 退出恢复 / 回放通过，codec 回收未证实，非修复因果证明 | `90f2ea7c925adb544ddbb1878a297abe263f7280c7f19320036638c142373e09` |
+| `build/private/repair/physical-day-entry-r1-post-resource.json` | Main 回放后的受限资源快照：1 个登记 AVC client，不证明泄漏或全部回收；logcat 返回 1、非空，系统错误结论 UNKNOWN | `8c5aac919784e7472cdeef2b438a3134c2c480ba15c203fa76b5932c0b983f3a` |
+
+本轮构建记录的 Main 源码 SHA-256 为 `2aadd8fda692603a0677b9ff33636d5e2ff6dffa39cbca32ea4602de557bf0ff`，RemoteWebView 为 `674c8bbc1b593ab65692aa06d1d6747537166f62ac84035d737675f9a8885a35`。补强后的单路驱动 SHA-256 为 `d8119989171ff4132deee635ab7a1f627cadbece9096c7c97d6ba74b71c38423`；新 PID 字段仅适用于之后的观测，不反向填充或改写昨夜报告，也不把清理后的 PID 当作测试期 PID。
+
+single-r1 总进度为 +0.847444 秒 / +10 WebKit 解码帧，其中继续播放区间 +0.479999 秒 / +6 帧；测试期 PID 3224，legacy pid_after=5753 属 finally 清理后。entry-r1 采用 simultaneous 分支，四路公共检查点均未暂停、静音且 mediaAdvance 分别增长 +0.622495 / +1.000454 / +0.799340 / +0.810402 秒；不是逐路模式。入口播放增长 +0.547138 秒 / +10 帧，正常原生退出后在同 PID 5753、新 Main 文档恢复原标记及 scrollY=180，回放增长 +0.658556 秒 / +11 帧；旧 Main / owned pane 报告变安静。
+
+四路公共窗口没有保留每路 decoded-frame 增量；文档末态的帧总数不能替代该增量。原报告 `codec_release_verified=false`，原生活动退场、文档安静与同进程回放成功均不独立证明 codec 回收。上述仅限 API 28 / WebView 66 的 320×180 本地静音合成 H.264 短测，不代表投影仪、高码率、DRM、物理显示同步或长时间稳定验收；历史实机 FAIL 和 UNKNOWN 原样保留。
+
+本次投影仪新启动环境的 physical-single-r1 受控单路短测中，一次 Center 后 playClicks=1、promise fulfilled、error 0，时间 / WebKit 解码帧从 0 / 4 增长到 0.369879 / 12，再到 0.849882 / 18；总进度 +0.849882 秒 / +14 帧，持续区间 +0.480003 秒 / +6 帧。测试期采样 PID 15497，legacy pid_after=20573 明确属于 finally cleanup；本次未要求保留进程，不能由采样相同推断采样之间从未重启。拉回 APK 独立 SHA-256 与新构建一致，四份生产源码匹配构建收据。2 项 PASS 仅证明本次受控单路基线；记录崩溃 0 / 0 与清理成功不证明 codec 释放或长稳，实机入口 / 四窗按独立正式结果记录。
+
+physical-entry-r1 的四个页面均分别加载并在真实手势后开始播放，四个 JS 文档身份检查通过；共同四路 mediaAdvance 推进超时，正式 FAIL。`/3` 在失败快照及截图后、清理前约 1.015 秒保持 time1.766229、mediaAdvance25.766229、decoded312、paused、error3，JS tick267→272；同区间其他三路时间分别增长 0.999986 / 1.000441 / 0.999479 秒且各 +12 帧，不把局部故障写成四路全停。后续暂停 / 恢复 / 翻页 / 关闭与 pane popup 等业务检查未到达，19 条已完成检查含 finally 的正常退出 / 恢复 / 回放项。
+
+该失败轮次入口先增长 0.543340 秒 / 10 帧；随后正常原生退出四窗、无 fallback / 默认最终 force-stop，在同 PID 20573 的唯一新 Main 文档恢复原标记和 scroll180，返回回放增长 0.536789 秒 / 10 帧，cleanup_errors=[]。这些分项不覆盖共同四路 FAIL，`codec_release_verified=false`。资源快照采于回放后，仅 1 个 AVC 登记 client 可属于当前合法回放，不证明泄漏或全部回收；logcat rc1 且非空，不能记为无系统错误。本轮 APK 和启动环境都不同于昨夜，返回成功不能因果归因两项生命周期改动，不推断固定硬件并发上限或完整稳定。
+
+<a id="handoff-preservation-136-20261202"></a>
+### 交接与历史证据保全边界
+
+2026-12-02 的只读恢复核查对当前 `build` 与外部交接目录中的 165 份 JSON、6 份现存 ZIP 按原始字节 SHA-256 比对，包含夜间 / 上午检查点和最终增量的 DPAPI 解密、元数据哈希及 ZIP CRC 核验。19 份较早报告（`poster-compatibility-evidence.json` 与 18 份 `final-20261201-*`）均未在已扫描材料中找到同哈希副本，结论为 `HISTORICAL_EVIDENCE_RECOVERY_GAP`。该缺口早于上午文档修改；历史报告路径 / 哈希和冻结结论保留，但不能作为原始字节可恢复凭证。此结论仅限现存已扫描材料，不证明物理磁盘不可恢复，也不判断未取得的远端 / 私有归档。
+
+脱敏逐项清单位于 `F:/z7x-browser-handoff-20261201/historical-evidence-recoverability-20261202.json`，SHA-256 为 `1f5f16d887c9447bd7a6d3bc8338551074fa14298920ba0bd3b2d73a0a5a8da8`。此前恢复清理收据记录四个旧备份目录已删除、历史未提交备份内容未逐项证明上传；核查时这四个路径均不存在，不以该收据反推某一报告的删除原因。
+
+本轮上午检查点已独立读回 138 份源码、119 份加密私有证据及 Git bundle，与上述早期证据缺口分开记录，未发现本轮已保全部分丢失。上午文档变更和检查点后的新报告仍需最终增量保存。该历史恢复缺口阻止最终删除；当前工作树与签名恢复材料保留，不声明项目已清理或全部历史原始证据可恢复。
+
+<a id="host-entry-136-20261202"></a>
+### 统一宿主入口
+
+项目内 JDK 准备好后，统一入口先执行原 8 个 Java 测试主类，再按顺序执行 Main / Popup、Multi 视频、单窗 / 四窗 handoff、Multi 失败、RemoteWebView 与 popup paging 共 6 个 Python 生命周期组；每组失败即停止。首次允许获取固定哈希的宿主依赖：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Python python
+```
+
+依赖已缓存时：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Offline -Python python
+```
+
+`-Python` 接受 Python 可执行文件，默认值为 `python`。新增 RemoteWebView 组的独立调用为 `python -B -X utf8 tests/test_remote_webview_lifecycle.py`。该入口不再只覆盖 Java；各组统计仍独立，不能累加为 Android 功能通过数量。今日构建 / host / 安装收据与已完成的模拟器及实机单路媒体报告分开记录，不预先记载仍待终态的媒体或物理设备范围。源码归档递归包含 `tests`，会自动纳入新测试；发布前需按实际候选集合核对 ZIP 成员、逐文件哈希和隔离性，不沿用昨夜 137 项固定数量。
 
 <a id="fix-135-20261201"></a>
 ## 2026-12-01 · 1.3.5 / code 16 证据：PARTIAL_WITH_KNOWN_FAILURE

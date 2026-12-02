@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Offline)
+param([switch]$Offline, [string]$Python = 'python')
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -64,4 +64,17 @@ foreach ($test in @('UrlUtilsTest', 'com.lantern.tvbrowser.BrowserTabsTest', 'co
     & $java '-cp' $classPath $test
     if ($LASTEXITCODE -ne 0) { throw "$test failed with exit code $LASTEXITCODE" }
 }
-Write-Host 'All host tests passed. No test stubs or JSON test JAR are packaged in the APK.'
+# These tests extract production lifecycle methods and exercise them with host
+# doubles. They do not establish Android rendering or device codec behavior.
+foreach ($test in @(
+    'tests/test_main_video_lifecycle.py',
+    'tests/test_multiwindow_video_lifecycle.py',
+    'tests/test_multiwindow_handoff.py',
+    'tests/test_multiwindow_failure_lifecycle.py',
+    'tests/test_remote_webview_lifecycle.py',
+    'scripts/popup-menu-paging-host-test.py'
+)) {
+    & $Python '-B' '-X' 'utf8' (Join-Path $projectRoot $test)
+    if ($LASTEXITCODE -ne 0) { throw "$test failed with exit code $LASTEXITCODE" }
+}
+Write-Host 'Java and lifecycle host suites passed. Device media acceptance is separate; test doubles are not packaged in the APK.'

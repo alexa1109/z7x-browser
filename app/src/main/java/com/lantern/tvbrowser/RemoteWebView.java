@@ -55,6 +55,7 @@ public final class RemoteWebView extends WebView {
     private final Paint tvOutline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tvHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TvWebControls nativeControls;
+    private boolean pausingLifecycle, detachingLifecycle;
     private int pageGeneration;
     private int pageScrollRequest;
     private boolean cursorInitialized;
@@ -865,15 +866,29 @@ public final class RemoteWebView extends WebView {
     }
 
     @Override public void onPause() {
-        nativeControls.dismiss();
-        stopInput();
-        super.onPause();
+        if (pausingLifecycle) return;
+        pausingLifecycle = true;
+        // Dismiss callbacks can reenter. Always reach the remaining cleanup
+        // and native lifecycle; preserve normal Java finally error propagation.
+        try {
+            try { nativeControls.dismiss(); }
+            finally {
+                try { stopInput(); } finally { super.onPause(); }
+            }
+        } finally { pausingLifecycle = false; }
     }
 
     @Override protected void onDetachedFromWindow() {
-        detachNavigationOverlayHost();
-        nativeControls.dismiss();
-        stopInput();
-        super.onDetachedFromWindow();
+        if (detachingLifecycle) return;
+        detachingLifecycle = true;
+        try {
+            try { detachNavigationOverlayHost(); }
+            finally {
+                try { nativeControls.dismiss(); }
+                finally {
+                    try { stopInput(); } finally { super.onDetachedFromWindow(); }
+                }
+            }
+        } finally { detachingLifecycle = false; }
     }
 }

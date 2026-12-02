@@ -8,7 +8,7 @@
 | 范围 | 已确认结果 | 边界 |
 | --- | --- | --- |
 | 1.3.6 / code 17 生产宿主回归 | 5 个生产回归组和 9 项基础回归均 PASS | 分别记录各组场景 / 断言 / 负对照，不重复合计，不代替实机渲染 |
-| 1.3.6 / code 17 生产构建与安装 | 原签名构建 PASS；144366 bytes；实机安装后 pull 回字节哈希一致 | APK SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`；确认安装身份，不代替完整生产实机验收 |
+| 12-01 旧生产构建与安装 | 1.3.6 / code 17 原签名构建 PASS；144366 bytes；实机安装后 pull 回字节哈希一致 | APK SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`；确认旧候选身份，不代替完整生产实机验收 |
 | framework WebView 短素材 r2 | 1 / 2 / 3 路阶段 PASS；四路阶段 FAIL | 流 2 错误 3、暂停且时间 / 解码帧停止；其余三路在该阶段推进 |
 | 短素材 r2 后续恢复 | pause-all、single-after-pause、release-elements 阶段 PASS；随后驱动 ERROR | fresh 点击前 ADB 操作失败，原始总态 ERROR；不覆盖已观测的四路 FAIL，也不记整套 PASS |
 | framework WebView 长素材 r3 | `driver_result=PASS`、`media_result=FAIL` | 120 秒无循环素材的初始单路已零帧、未就绪；未建立洁净单路前提，不作为独立四路重现 |
@@ -20,10 +20,34 @@
 | 增强 native 长素材 vendor-long-cold-r2 | 单路 / 三路 PASS，四路 FAIL；其余三路真实输出与 GL 消费继续推进 | 旧 id 1 在 render 报 illegal_state，并记录 stopFailed；无循环、未到 EOF、seek 为 0 |
 | 增强 native 释放与 fresh | 全部实例最终 released=true，fresh id 4 PASS；驱动清理错误 0 | 不覆盖 id 1 的 stopFailed；同一次启动、framework fresh 成功后运行，并非独立冷启动 |
 | 增强 native 运行时清单 | 当前 video/avc 解码查询暴露 1 个 vendor decoder；未暴露 Google 名称 | 仅限该次查询，不外推其他格式或所有软件 codec；不改写旧 Google 创建失败 |
+| 12-02 凌晨 onDestroy 宿主 / 编译 | Main / Popup 17 场景 / 259 检查、14 个负对照通过；五组宿主回归与独立 Java 编译 PASS | `host-on-destroy-r3` 为 host-only、ADB 0、apk_built=false；当时两文件未提交，未进入上列已安装 APK |
+| 生产入口两份 r1 | 原始 FAIL 保留；`UNKNOWN_ORCHESTRATION_CONTAMINATED` | 调度区间可能重叠；不归因产品、入口或媒体，以独立串行结果另记 |
+| 生产入口串行 r2 | 原始 FAIL；16 项检查，release_passed=true、清理错误 0 | 不把分项检查或释放成功合为整套 PASS；入口 / 媒体因果不能由总态反推 |
+| 四路后的单路 / 新进程启动单路 | 两轮分别 FAIL、0 项检查通过；正式新进程单路 pending / error 0 / ready 1，时间与解码帧 0、缓冲 0–8 秒 | 不将正式新进程末态写成旧轮 error 4；尾部 PID 是 finally 再次 stop / relaunch 后的 PID |
+| force-stop 资源回收对照 | 原四个登记 codec client 清零，随后新单路仍未恢复媒体 | clients=0 属清理后观察；不能证明失败瞬间无 codec、正常生命周期释放 PASS 或唯一根因 |
+| 12-02 上午新生产构建 | 1.3.6 / code 17 原签名构建 PASS；144366 bytes；CRC / 原证书核对通过，无测试伪件 | APK SHA-256 `2d3a1130e2f2417c9dffd02566372c02ef741717656c404c4bf4c494a50b5f68`；包含 Main onDestroy 和 RemoteWebView 生命周期修复，旧实机结果不移植到新包 |
+| 12-02 统一宿主 / Remote 专项 | 原 8 个 Java 主类及 6 组生命周期入口实际 PASS，exit 0、源码前后哈希一致；Remote 8 场景 / 423 检查、14 个负对照及独立编译 PASS | host-only，不替代 Android 绘制、媒体、设备生命周期或固件验收 |
+| 12-02 模拟器安装身份 | 新 APK 安装成功，pull 回 SHA-256 与 2d3a1130 候选完整哈希一致 | API 28 / WebView 66.0.3359.158，physical_device_used=false；仅身份确认，不记媒体通过 |
+| 单路驱动 PID 观测补强 | 启动后、video 观测结束 / 失败且 cleanup 前采样；18 项 host、8 个 mock 场景、4 个 mutation 负对照及 AST / JS / diff PASS | 保留 legacy pid_after 并标阶段；不反推旧报告，不把驱动离线验证写成设备结果 |
+| 12-02 新 APK 模拟器 single-r1 | 单路短基线 PASS，时间与 WebKit 解码帧实际增长；独立复核安装 APK、原报告 / outcome 与源码绑定 | 测试 PID 3224；finally 清理后 PID 5753，阶段分离；不代表四窗、投影仪或长稳验收 |
+| 12-02 新 APK 模拟器 entry-r1 | 入口播放→同时四窗→正常原生退出→同 PID 5753 Main 恢复 / 回放，33 项 PASS；保存标记与 scrollY=180 恢复 | 320×180 本地静音 H.264；公共检查点四路 mediaAdvance 各 >0.5 秒，但没有各路同窗口 decoded-frame 增量；入口 / 返回分别增长 10 / 11 帧，`codec_release_verified=false`，不是实机 / 高码率 / DRM / 长稳通过 |
+| 12-02 新 APK 实机安装 / physical-single-r1 | 投影仪安装后 pull 回完整哈希与新 APK 一致；本次新启动、API 28 / WebView 66 受控单路短基线 2 项 PASS，原模式恢复、清理错误 0 | 总进度 +0.849882 秒 / +14 WebKit 解码帧、继续播放 +0.480003 秒 / +6 帧；测试 PID 15497、finally cleanup PID 20573，阶段分开；不代表四窗 / codec 回收 / 长稳 |
+| 12-02 新 APK 实机 physical-entry-r1 | 正式 FAIL / exit 1，19 条已完成检查含退出 / 恢复项；四路共同推进未通过 | `/3` 错误 3、paused、time1.766229 / frame312 停止，JS 仍活跃；随后约 1 秒内其他三路各约 +1 秒 / +12 帧，不称四路全停；后续暂停 / 恢复 / 翻页等未到达 |
+| 实机 entry-r1 正常退出 / 返回回放 | 正常原生退出、同 PID 20573、新 Main 标记及 scroll180 恢复通过；入口 / 返回各 +10 WebKit 解码帧，未使用 fallback / 默认最终 force-stop | 不覆盖共同四路 FAIL，`codec_release_verified=false`；回放后 1 个 AVC client 不证明泄漏 / 全部回收，logcat rc1 为 UNKNOWN；APK 与启动环境均变，不作修复因果归因 |
 
-生产宿主范围分别为 Main / Popup 生命周期 13 场景 / 96 断言、5 个负对照；Multi 失败生命周期 12 场景 / 66 断言、9 个负对照；原四窗口全屏生命周期 7 场景 / 21 断言；单窗口 / 四窗口交接 10 场景 / 61 断言、5 个负对照；弹窗翻页 67 断言、10 个负对照。这些检查组及基础回归范围分别保留，不累加为 Android 功能通过数量。
+12-01 旧候选 APK 构建前的宿主范围分别为 Main / Popup 生命周期 13 场景 / 96 断言、5 个负对照；Multi 失败生命周期 12 场景 / 66 断言、9 个负对照；原四窗口全屏生命周期 7 场景 / 21 断言；单窗口 / 四窗口交接 10 场景 / 61 断言、5 个负对照；弹窗翻页 67 断言、10 个负对照。后续 onDestroy 宿主轮次另记 17 场景 / 259 检查、14 个负对照，不反写旧构建证据。这些检查组及基础回归范围分别保留，不累加为 Android 功能通过数量。
 
-四路媒体失败仍是已知阻断。新长素材 framework 与 native 对照已将复现范围收窄到设备原生媒体 / codec 路径，表明 WebView、浏览器布局及短素材循环不是必要条件；native 对照不是独立冷启动，不能由此认定固定三路硬件上限、唯一芯片故障或系统无错误。长素材测试、重启恢复与新探针仍按各自前置条件独立记录，HTTP Range 和跨进程媒体状态污染也未被确认为唯一根因。最终上传、远端校验、本地清理与关机状态另以完成后的外部收据确认。
+上午模拟器 single-r1 的初始到继续播放总进度为 +0.847444 秒 / +10 WebKit 解码帧，继续播放区间为 +0.479999 秒 / +6 帧。entry-r1 公共四路 mediaAdvance 增量分别为 +0.622495 / +1.000454 / +0.799340 / +0.810402 秒；入口与正常返回后的严格回放分别为 +0.547138 秒 / +10 帧和 +0.658556 秒 / +11 帧。旧 Main / owned pane 报告变安静、原生四窗退场且回放恢复，均不独立证明底层 codec 释放；未使用 fallback / 默认最终 force-stop，不将窗口末态解码帧总数冒充公共窗口帧增量。两份原报告及独立复核的完整 SHA-256 见测试证据。
+
+四路媒体失败仍是已知阻断。新长素材 framework 与 native 对照已将复现范围收窄到设备原生媒体 / codec 路径，表明 WebView、浏览器布局及短素材循环不是必要条件；native 对照不是独立冷启动，不能由此认定固定三路硬件上限、唯一芯片故障或系统无错误。长素材测试、重启恢复与新探针仍按各自前置条件独立记录，HTTP Range 和跨进程媒体状态污染也未被确认为唯一根因。
+
+12-02 凌晨交付边界：修复分支 `repair/1.3.6-lifecycle-20261201` 的 `8e78920` 已推送并远端核验，尚不是稳定 Release；onDestroy 新增源码当时未提交、未打包。02:00 前保存了 137 文件主检查点与独立最终增量，并通过源码 ZIP CRC / 逐文件 SHA、Git bundle、加密证据解密读回核验；主检查点与增量保持不可覆盖。原始失败、潜在敏感诊断与历史仅保存在 DPAPI CurrentUser 加密材料内，恢复依赖原 Windows 用户 / 配置，不提供跨机器恢复保证，不公开明文签名或私有配置。本地项目保留供继续验证。
+
+投影仪的 `reboot -p` / `svc power shutdown` 返回 129 / 137，未确认生效；随后 00:34 遥控 POWER 后回读 Asleep、Display OFF。00:36 最后只读查询返回 1、无状态行，不推翻此前待机证据，也不能等同物理断电或重新 Awake。仅记录关屏待机已确认，完整断电状态未独立观测。没有 Windows 已关机或项目已删除的完成收据。
+
+当前统一宿主入口在依赖缓存后为 `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Offline -Python python`，显式串行运行原 8 个 Java 测试主类及 6 个 Python 生命周期组，遇失败停止；可复制命令及组别见 [测试入口](TESTS.md#host-entry-136-20261202)。今日构建、宿主与安装身份和上列限定媒体结果分别记录，不预写其他尚无正式终态的回归，也不将昨夜物理结果绑定为新包实测。
+
+交接恢复核查发现：19 份较早原始报告未在当前已扫描工作材料 / 外部归档中找到相同 SHA-256 字节副本，历史路径和哈希不等于可恢复凭证；本轮晨间源码、证据与 Git 历史读回仍通过，两者分开记录。扫描范围、脱敏清单及哈希见 [保全边界](TESTS.md#handoff-preservation-136-20261202)。该缺口阻止最终删除，当前工作树与签名恢复材料保留。
 
 <a id="fix-135-20261201"></a>
 ## 2026-12-01 · 1.3.5 / code 16：PARTIAL_WITH_KNOWN_FAILURE

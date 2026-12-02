@@ -36,6 +36,10 @@ public final class MainVideoLifecycleHostTest {
     static void check(boolean value, String message) {
         checks++; if (!value) throw new AssertionError(message);
     }
+    static void fail(boolean runtime, String message) {
+        if (runtime) throw new IllegalStateException(message);
+        throw new LinkageError(message);
+    }
     static class View {
         static final int VISIBLE = 0, GONE = 8;
         int visibility = VISIBLE, focusCount;
@@ -45,15 +49,15 @@ public final class MainVideoLifecycleHostTest {
     static class FrameLayout extends View {
         static class LayoutParams { LayoutParams(int width, int height) {} }
         final ArrayList<View> children = new ArrayList<>();
-        boolean failRemove; int removes;
+        boolean failRemove, runtimeFailure; int removes;
         void addView(View view, LayoutParams params) { children.add(view); }
-        void removeView(View view) { removes++; children.remove(view); if (failRemove) throw new LinkageError("detach"); }
+        void removeView(View view) { removes++; children.remove(view); if (failRemove) fail(runtimeFailure, "detach"); }
     }
     static class WebView extends View {}
     static class RemoteWebView extends WebView {
         int destroyCount, stops;
-        String fail; final ArrayList<String> releases = new ArrayList<>(); Runnable destroyHook;
-        void release(String step) { releases.add(step); if (step.equals(fail)) throw new LinkageError(step); }
+        String fail; boolean runtimeFailure; final ArrayList<String> releases = new ArrayList<>(); Runnable destroyHook;
+        void release(String step) { releases.add(step); if (step.equals(fail)) fail(runtimeFailure, step); }
         void stopInput() { stops++; release("input"); }
         void stopLoading() { release("loading"); }
         void onPause() { release("pause"); }
@@ -65,6 +69,24 @@ public final class MainVideoLifecycleHostTest {
         interface CustomViewCallback { void onCustomViewHidden(); }
     }
     static class android { static class webkit { static class RenderProcessGoneDetail {} } }
+    interface ValueCallback<T> { void onReceiveValue(T value); }
+    static class Uri { }
+    static class Executor {
+        int shutdowns; boolean failing, runtimeFailure; Runnable hook;
+        void shutdownNow() { shutdowns++; if (hook != null) hook.run(); if (failing) fail(runtimeFailure, "executor"); }
+    }
+    static class PhoneRemoteServer {
+        int closes; boolean failing, runtimeFailure;
+        void close() { closes++; if (failing) fail(runtimeFailure, "server"); }
+    }
+    static class HttpURLConnection {
+        int disconnects; boolean failing, runtimeFailure;
+        void disconnect() { disconnects++; if (failing) fail(runtimeFailure, "transfer"); }
+    }
+    static class MainLifecycleBase {
+        int superDestroys;
+        protected void onDestroy() { superDestroys++; }
+    }
     interface Host {
         void showVideo(RemoteWebView owner, View view, WebChromeClient.CustomViewCallback callback);
         void hideVideo();
@@ -72,12 +94,14 @@ public final class MainVideoLifecycleHostTest {
         void onEmpty();
         void toast(String message);
     }
-    static class Main {
+    static class Main extends MainLifecycleBase {
         RemoteWebView web, videoOwner;
-        Popup popups;
+        WebPopupController popups;
+        PhoneRemoteServer phoneRemoteServer; HttpURLConnection activeDownload; ValueCallback<Uri[]> uploadCallback;
+        final Executor io = new Executor(); boolean multiWindowStashed; int proxyGeneration;
         View customVideo;
         WebChromeClient.CustomViewCallback videoCallback;
-        boolean destroyed, hidingVideo, homeVisible, proxyReady = true, failEmpty;
+        boolean destroyed, hidingVideo, homeVisible, proxyReady = true, failEmpty, runtimeFailure; Runnable emptyHook;
         int messages, homeShows, emptyCalls, immersiveCalls;
         final FrameLayout root = new FrameLayout(), column = new FrameLayout(), pageArea = new FrameLayout();
         void toast(String value) {}
@@ -89,6 +113,7 @@ public final class MainVideoLifecycleHostTest {
         /* SHOW */
         /* CLOSE */
         /* DISPOSE */
+        /* DESTROY */
         final class Chrome extends WebChromeClient {
             final RemoteWebView page;
             Chrome(RemoteWebView page) { this.page = page; }
@@ -100,7 +125,7 @@ public final class MainVideoLifecycleHostTest {
             /* HOST_SHOW */
             /* HOST_HIDE_ALL */
             /* HOST_HIDE */
-            public void onEmpty() { emptyCalls++; if (failEmpty) throw new LinkageError("host empty"); }
+            public void onEmpty() { emptyCalls++; if (emptyHook != null) emptyHook.run(); if (failEmpty) fail(runtimeFailure, "host empty"); }
             public void toast(String message) { }
         }
         RemoteWebView installMain() {
@@ -108,7 +133,7 @@ public final class MainVideoLifecycleHostTest {
             pageArea.addView(page, new FrameLayout.LayoutParams(-1, -1)); return page;
         }
         Popup popup() {
-            if (popups == null) popups = new Popup(pageArea, new PopupHost());
+            if (popups == null) popups = new WebPopupController(pageArea, new PopupHost());
             return popups;
         }
     }
@@ -139,6 +164,9 @@ public final class MainVideoLifecycleHostTest {
             children.add(page); frames.put(page, frame); captions.put(page, new Object());
             area.addView(frame, new FrameLayout.LayoutParams(-1, -1)); return page;
         }
+    }
+    static class WebPopupController extends Popup {
+        WebPopupController(FrameLayout area, Host host) { super(area, host); }
     }
     static void ownerClosesOnceBeforeCallback() {
         Main h = new Main(); RemoteWebView a = h.installMain(); Main.Chrome c = h.new Chrome(a);
@@ -313,6 +341,65 @@ public final class MainVideoLifecycleHostTest {
         p.new Chrome(next).onRenderProcessGone(next, null);
         check(next.destroyCount == 1 && h.emptyCalls == 2, "later popup renderer recovery is not blocked by earlier host failure");
     }
+    static void activityDestroyFailuresStillReleaseEveryOwner() {
+        for (boolean runtime : new boolean[] {false, true}) {
+            for (String step : new String[] {"executor", "server", "transfer", "upload", "fullscreen", "popup",
+                                            "input", "loading", "pause", "detach", "chrome", "client", "destroy"}) {
+                Main h = new Main(); RemoteWebView main = h.installMain(); Popup p = h.popup(); RemoteWebView child = p.install();
+                PhoneRemoteServer server = new PhoneRemoteServer(); HttpURLConnection transfer = new HttpURLConnection();
+                h.phoneRemoteServer = server; h.activeDownload = transfer; h.multiWindowStashed = true;
+                h.runtimeFailure = runtime; main.runtimeFailure = runtime; h.io.runtimeFailure = runtime;
+                server.runtimeFailure = runtime; transfer.runtimeFailure = runtime; h.pageArea.runtimeFailure = runtime;
+                final int[] calls = {0, 0};
+                h.uploadCallback = value -> {
+                    calls[0]++;
+                    check(h.destroyed && h.web == null && h.popups == null && h.uploadCallback == null
+                            && h.phoneRemoteServer == null && h.activeDownload == null, "all captured activity owners revoked before upload callback");
+                    if (step.equals("upload")) fail(runtime, step);
+                };
+                h.showCustomVideo(main, new View(), () -> {
+                    calls[1]++; h.onDestroy();
+                    if (step.equals("fullscreen")) fail(runtime, step);
+                });
+                h.io.failing = step.equals("executor"); server.failing = step.equals("server");
+                transfer.failing = step.equals("transfer"); h.failEmpty = step.equals("popup");
+                main.fail = step; h.pageArea.failRemove = step.equals("detach");
+                h.onDestroy(); h.onDestroy();
+                check(main.destroyCount == 1 && child.destroyCount == 1 && !p.active(), "activity releases captured main and popup despite " + step);
+                check(main.releases.size() == 6 && h.pageArea.removes >= 1, "activity attempts every main release step despite " + step);
+                check(calls[0] == 1 && calls[1] == 1 && h.customVideo == null && !h.hidingVideo, "activity callbacks bounded and fullscreen cleared despite " + step);
+                check(h.io.shutdowns == 1 && server.closes == 1 && transfer.disconnects == 1, "activity background resources each attempted once despite " + step);
+                check(h.superDestroys == 1 && !h.multiWindowStashed && h.proxyGeneration == 1, "activity teardown and superclass invoked once despite " + step);
+            }
+        }
+    }
+    static void activityDestroyReentryCannotConsumeReplacement() {
+        Main h = new Main(); RemoteWebView old = h.installMain(); Popup p = h.popup(); RemoteWebView child = p.install();
+        final RemoteWebView[] replacement = {null}; final int[] calls = {0};
+        ValueCallback<Uri[]> next = value -> { throw new AssertionError("replacement upload callback consumed"); };
+        h.io.hook = () -> { if (h.io.shutdowns == 1) h.onDestroy(); };
+        h.uploadCallback = value -> {
+            calls[0]++; h.uploadCallback = next; replacement[0] = h.installMain(); h.onDestroy();
+        };
+        h.emptyHook = () -> h.onDestroy(); h.onDestroy();
+        check(calls[0] == 1 && h.uploadCallback == next, "old activity teardown cannot consume or erase replacement callback");
+        check(old.destroyCount == 1 && child.destroyCount == 1 && h.web == replacement[0] && replacement[0].destroyCount == 0, "activity disposes captured owner without destroying a callback replacement");
+        check(h.io.shutdowns == 1 && h.superDestroys == 1, "executor upload and popup callback reentry share one destruction");
+    }
+    static void activityFullscreenDetachFailureCannotSkipDispose() {
+        Main h = new Main(); RemoteWebView main = h.installMain(); Popup p = h.popup(); RemoteWebView child = p.install();
+        h.showCustomVideo(main, new View(), null); h.root.failRemove = true; h.onDestroy();
+        check(main.destroyCount == 1 && child.destroyCount == 1 && h.superDestroys == 1, "fullscreen native detach failure cannot skip activity disposal or super");
+        check(h.customVideo == null && !h.hidingVideo && !p.active(), "fullscreen detach failure clears activity guards and popup ownership");
+    }
+    static void activityFatalCallbackIsPropagatedAfterFinalCleanup() {
+        Main h = new Main(); RemoteWebView main = h.installMain();
+        AssertionError fatal = new AssertionError("fatal callback sentinel"); h.uploadCallback = value -> { throw fatal; };
+        boolean propagated = false;
+        try { h.onDestroy(); } catch (AssertionError error) { propagated = error == fatal; }
+        check(propagated, "activity cleanup does not swallow arbitrary Error");
+        check(main.destroyCount == 1 && h.superDestroys == 1 && h.uploadCallback == null && h.web == null, "fatal callback still reaches captured main cleanup and superclass");
+    }
     public static void main(String[] args) {
         ownerClosesOnceBeforeCallback(); oldMainOwnerCannotAffectReplacement();
         reentrantSessionRejectedAndLaterSessionAllowed(); callbackExceptionsDoNotLeakState();
@@ -321,7 +408,9 @@ public final class MainVideoLifecycleHostTest {
         staleRendererGoneCannotDestroyNewMain(); rendererCallbackCannotDestroyReentrantReplacement();
         failingMainReleaseStillAttemptsEveryStep(); failingPopupReleaseCannotStrandSiblings();
         popupRendererHostFailureResetsRecoveryGuard();
-        System.out.println("Main/Popup fullscreen lifecycle: 13 scenarios, " + checks + " checks passed");
+        activityDestroyFailuresStillReleaseEveryOwner(); activityDestroyReentryCannotConsumeReplacement();
+        activityFullscreenDetachFailureCannotSkipDispose(); activityFatalCallbackIsPropagatedAfterFinalCleanup();
+        System.out.println("Main/Popup fullscreen lifecycle: 17 scenarios, " + checks + " checks passed");
     }
 }
 '''
@@ -336,6 +425,7 @@ def harness():
         'SHOW': (main, 'private void showCustomVideo(RemoteWebView owner, View view, WebChromeClient.CustomViewCallback callback)'),
         'CLOSE': (main, 'private void closeVideo()'),
         'DISPOSE': (main, 'private void disposeTabPage(RemoteWebView page)'),
+        'DESTROY': (main, '@Override protected void onDestroy()'),
         'MAIN_SHOW': (main, 'public void onShowCustomView(View view, CustomViewCallback callback)'),
         'MAIN_HIDE': (main, 'public void onHideCustomView()'),
         'GONE': (main, 'public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail)'),
@@ -372,7 +462,7 @@ def main():
     args = parser.parse_args()
     java = harness()
     if args.check_source:
-        print('Main/Popup lifecycle source extraction: 20 actual methods and captured-page/create guards verified; runtime not run')
+        print('Main/Popup lifecycle source extraction: 21 actual methods and captured-page/create guards verified; runtime not run')
         return
     output = ROOT / 'build/host-tests'
     output.mkdir(parents=True, exist_ok=True)
@@ -392,13 +482,33 @@ def main():
         if positive.returncode:
             raise AssertionError(positive.stderr)
         print(positive.stdout.strip())
+        main_source = (JAVA / 'MainActivity.java').read_text(encoding='utf-8-sig')
+        renderer = production_method(main_source, 'public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail)')
+        destroy = production_method(main_source, '@Override protected void onDestroy()')
         mutations = [
-            ('main_renderer_disposal_missing', 'try { disposeTabPage(page); } catch (RuntimeException | LinkageError ignored) { }', ''),
+            ('main_renderer_disposal_missing', renderer, renderer.replace('try { disposeTabPage(page); } catch (RuntimeException | LinkageError ignored) { }', '', 1)),
             ('main_pause_missing', 'try { page.onPause(); } finally {', 'try { } finally {'),
             ('popup_pause_missing', 'try { page.onPause(); } catch (RuntimeException | LinkageError ignored) { }', ''),
             ('popup_destroy_missing', 'try { page.destroy(); } catch (RuntimeException | LinkageError ignored) { }', ''),
             ('popup_renderer_guard_never_reset', 'finally { handlingRendererFailure = false; }', 'finally { }'),
         ]
+        destroy_mutations = [
+            ('destroy_reentry_guard_missing', 'if (destroyed) return;', ''),
+            ('destroy_callback_not_revoked', 'uploadCallback = null;', ''),
+            ('destroy_main_owner_not_revoked', 'web = null;', ''),
+            ('destroy_server_cleanup_missing', 'if (server != null) server.close();', ''),
+            ('destroy_transfer_cleanup_missing', 'if (transfer != null) transfer.disconnect();', ''),
+            ('destroy_popup_cleanup_missing', 'if (closingPopups != null) closingPopups.closeAll();', ''),
+            ('destroy_main_disposal_missing', 'disposeTabPage(page);', ''),
+            ('destroy_super_missing', 'super.onDestroy();', ''),
+            ('destroy_arbitrary_error_swallowed',
+             'try { if (callback != null) callback.onReceiveValue(null); } catch (RuntimeException | LinkageError ignored) { }',
+             'try { if (callback != null) callback.onReceiveValue(null); } catch (Throwable ignored) { }'),
+        ]
+        for label, before, after in destroy_mutations:
+            if destroy.count(before) != 1:
+                raise AssertionError('Ambiguous destruction mutation target: ' + label)
+            mutations.append((label, destroy, destroy.replace(before, after, 1)))
         for label, before, after in mutations:
             if java.count(before) != 1:
                 raise AssertionError('Ambiguous mutation target: ' + label)

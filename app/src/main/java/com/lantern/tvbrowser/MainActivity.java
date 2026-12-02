@@ -2662,21 +2662,26 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
 
-        destroyed = true; multiWindowStashed = false; ++proxyGeneration; io.shutdownNow();
-
-        if (phoneRemoteServer != null) { phoneRemoteServer.close(); phoneRemoteServer = null; }
-
-        HttpURLConnection transfer = activeDownload; if (transfer != null) transfer.disconnect();
-
-        if (uploadCallback != null) { uploadCallback.onReceiveValue(null); uploadCallback = null; }
-
-        closeVideo();
-
-        if (popups != null) popups.closeAll();
-
-        if (web != null) { web.stopInput(); web.stopLoading(); pageArea.removeView(web); web.destroy(); web = null; }
-
-        super.onDestroy();
+        if (destroyed) return;
+        destroyed = true; multiWindowStashed = false; ++proxyGeneration;
+        // Revoke every captured owner before external callbacks can reenter.
+        final ValueCallback<Uri[]> callback = uploadCallback; uploadCallback = null;
+        final RemoteWebView page = web; web = null;
+        final WebPopupController closingPopups = popups; popups = null;
+        final PhoneRemoteServer server = phoneRemoteServer; phoneRemoteServer = null;
+        final HttpURLConnection transfer = activeDownload; activeDownload = null;
+        try {
+            try { io.shutdownNow(); } catch (RuntimeException | LinkageError ignored) { }
+            try { if (server != null) server.close(); } catch (RuntimeException | LinkageError ignored) { }
+            try { if (transfer != null) transfer.disconnect(); } catch (RuntimeException | LinkageError ignored) { }
+            try { if (callback != null) callback.onReceiveValue(null); } catch (RuntimeException | LinkageError ignored) { }
+            try { closeVideo(); } catch (RuntimeException | LinkageError ignored) { }
+            try { if (closingPopups != null) closingPopups.closeAll(); } catch (RuntimeException | LinkageError ignored) { }
+        } finally {
+            try {
+                try { disposeTabPage(page); } catch (RuntimeException | LinkageError ignored) { }
+            } finally { super.onDestroy(); }
+        }
 
     }
 

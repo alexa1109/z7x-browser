@@ -4,7 +4,15 @@
 
 ## 1.3.6 本轮进度：IN_PROGRESS_WITH_KNOWN_FAILURE
 
-2026-12-01 本轮补充主页面、弹窗与四窗口之间的全屏归属、旧回调隔离和资源释放处理，进入四窗口前释放单窗口、返回时恢复当前标签页。5 个生产宿主回归组与 9 项基础回归均 PASS，原签名 1.3.6 / code 17 已构建、安装到实机并 pull 回核对哈希；候选 APK 为 144366 bytes，SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`。安装身份已确认，完整生产实机验收与上传收据仍待确认，不宣称全量通过。
+2026-12-01 冻结候选补充主页面、弹窗与四窗口之间的全屏归属、旧回调隔离和资源释放处理，进入四窗口前释放单窗口、返回时恢复当前标签页。5 个生产宿主回归组与 9 项基础回归均 PASS，原签名 1.3.6 / code 17 已构建、安装到实机并 pull 回核对哈希；该轮 APK 为 144366 bytes，SHA-256 `16117f65cbc90ca18b4128b78712e9f5fcfaaccdbe6c40b5686145f7103a9dd7`。安装身份已确认，完整生产实机验收未完成，不宣称全量通过。
+
+2026-12-02 上午，新候选已纳入 Main 的 onDestroy 清理顺序修复及 RemoteWebView 的 onPause / onDetachedFromWindow 异常清理、super 调用和重入保护；仍为 1.3.6 / code 17、144366 bytes，SHA-256 为 `2d3a1130e2f2417c9dffd02566372c02ef741717656c404c4bf4c494a50b5f68`，原签名证书核对通过且不含测试伪件。统一宿主入口实际执行 PASS，前后源码哈希一致；Remote 专项为 8 场景 / 423 检查、14 个负对照。新候选已安装到 API 28 / WebView 66.0.3359.158 模拟器并 pull 回核对相同哈希；旧实机 FAIL 仍绑定旧候选，新包实机结果另列。
+
+新 APK 的模拟器单路短基线 `single-r1` PASS，时间与 WebKit 解码帧均实际增长，测试期 PID 与 finally 清理后 PID 分开记录。随后 `entry-r1` 的入口播放→四窗同时播放→正常原生退出→同 PID Main 恢复及回放路线 33 项 PASS：公共检查点四路媒体时间各推进超过 0.5 秒，入口与返回回放分别增长 10 / 11 帧，保存标记与滚动位置恢复。四路公共窗口没有各路 decoded-frame 增量，`codec_release_verified=false`；该路线仅限 320×180 本地静音 H.264 短测，不代表投影仪、高码率、DRM 或长时间稳定验收，也不覆盖历史实机 FAIL。
+
+同日上午，新 APK 安装到投影仪并 pull 回哈希一致；API 28 / WebView 66 新启动环境的 `physical-single-r1` 受控单路短基线 2 项 PASS，时间增长 0.849882 秒、WebKit 解码帧增长 14 帧，继续播放区间增长 0.480003 秒 / 6 帧。原操作模式恢复、无清理错误；测试期 PID 与 finally 清理后 PID 分开。该结论仅限本次单路短测，不据此认定 codec 回收或长时间稳定通过。
+
+新 APK 的实机 `physical-entry-r1` 正式 FAIL，报告 19 条已完成检查包含退出 / 恢复项。四路共同推进失败：一路 `/3` 错误 3、暂停并停在 312 帧，随后约 1 秒内另外三路各继续约 1 秒 / 12 帧。正常原生退出、同 PID Main 的唯一新文档标记及滚动恢复、返回回放 +10 帧均通过，但不能覆盖四路失败。后置单个 codec client 位于 Main 回放后，不证明泄漏或全部回收；日志读取未成功，系统错误状态 UNKNOWN。当前 APK 和启动环境均不同于昨夜，不将返回改善归因于两项生命周期修复。
 
 独立 framework WebView 短素材 `physical-short-r2` 的单路、双路、三路阶段通过，四路阶段一路错误 3 且停止推进；之后暂停、恢复单路及释放元素通过，但 fresh 点击前驱动发生 ERROR，不能记整套 PASS。长素材 `physical-long-r3` 驱动完成、媒体失败，初始单路已零帧且未就绪，不能作为排除循环边界后的独立四路失败证据。
 
@@ -12,7 +20,19 @@
 
 新启动后的 framework 长素材无循环 `physical-long-cold-r4` 完整完成 10 阶段，driver PASS / media FAIL：先 1 / 2 / 3 路 PASS，四路时流 2 错误 3、暂停并停在 167 帧，其余三路继续推进；seek / wrap 为 0。健康 view 0 的恢复单路 / 同 view fresh 与重建单 WebView fresh 均 PASS，清理错误为 0；这不证明故障 view 2 已恢复。随后在同一次启动、framework fresh 成功后运行增强 native 长素材无循环对照：单路 / 三路 PASS，四路时旧 id 1 在 render 报 `illegal_state` 并保留 `stopFailed`，其余三路真实输出和 GL 消费继续推进；全部实例最终 `released=true`，fresh id 4 PASS。未到 EOF，seek 为 0；该次 `video/avc` 解码查询仅暴露 1 个 vendor decoder，未暴露 Google 名称，不外推其他格式或所有软件 codec。
 
-现有复现已将范围收窄到设备原生媒体 / codec 路径，WebView、浏览器布局和短素材循环并非复现的必要条件。native 对照不是独立冷启动，不能据此认定固定三路硬件上限、唯一芯片故障或系统无错误。四路失败仍是已知阻断，详细范围及私有报告路径 / SHA-256 见 [1.3.6 QA](docs/QA.md#fix-136-20261201) 与 [测试证据](docs/TESTS.md#fix-136-20261201)。以下 1.3.5 及更早小节完整保留为历史，其中“当前”指各自冻结时点。
+现有复现已将范围收窄到设备原生媒体 / codec 路径，WebView、浏览器布局和短素材循环并非复现的必要条件。native 对照不是独立冷启动，不能据此认定固定三路硬件上限、唯一芯片故障或系统无错误。
+
+2026-12-02 凌晨续记：两份生产入口 r1 原始 FAIL 因调度区间可能重叠，验收解释为 `UNKNOWN_ORCHESTRATION_CONTAMINATED`；串行 r2 仍 FAIL，16 项检查及释放 / 清理通过不能合为整套通过。后续单路和新进程启动单路均 FAIL；新进程启动单路末态为 pending、error 0、ready 1、时间 / 解码帧均 0、缓冲 0–8 秒。报告尾部 PID 与 clients=0 属清理后观察，不能代表失败瞬间；force-stop 清除四个登记 client 也未证明媒体恢复或正常释放通过。
+
+同夜新增 `onDestroy` 清理顺序修复，宿主 Main / Popup 为 17 场景 / 259 检查及 14 个负对照通过，独立 Java 编译通过；这些源码当时尚未提交或构建进上述 APK。修复分支 `repair/1.3.6-lifecycle-20261201` 的 `8e78920` 已推送并核对远端，属于进度备份，未发布稳定 Release。137 文件主检查点及独立最终增量已保存并读回核验，原始证据与 Git 历史加密保存，本地项目保留。投影仪于 00:34 确认关屏待机，00:36 只读查询不可用，完整断电状态未确认；没有 Windows 已关机或项目已删除的完成结论。
+
+统一宿主入口串行运行原 8 个 Java 测试主类及 6 组生命周期测试；`-Python` 可指定 Python 可执行文件，依赖已缓存时可运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Offline -Python python
+```
+
+这条命令包含新 RemoteWebView 生命周期组；宿主 PASS 与模拟器安装身份不代替媒体回归。单路驱动另补启动后、播放观测结束 / 失败且清理前的 PID 采样，离线验证通过，不用新字段反推旧报告。四路失败仍是已知阻断，详细范围及私有报告路径 / SHA-256 见 [1.3.6 QA](docs/QA.md#fix-136-20261201) 与 [测试证据](docs/TESTS.md#fix-136-20261201)。交接恢复审计另发现 19 份较早原始报告未在现存已扫描材料中找到，不将历史哈希当作可恢复凭证；本轮晨间保全核验与该旧缺口分开记录，工作树与签名恢复材料继续保留，详见 [保全边界](docs/TESTS.md#handoff-preservation-136-20261202)。以下 1.3.5 及更早小节完整保留为历史，其中“当前”指各自冻结时点。
 
 ## 1.3.5 当前验收：PARTIAL_WITH_KNOWN_FAILURE
 

@@ -512,6 +512,33 @@ def browser_pid(output):
     return pids[0] if pids else None
 
 
+def browser_process_observation(read_pid, phase, clock=time.time):
+    """Best-effort identity evidence, separate from legacy cleanup PID fields."""
+    phases = ('initial_launch_complete', 'video_launch_complete',
+              'video_observation_pass_before_cleanup', 'video_observation_fail_before_cleanup',
+              'test_body_end_before_cleanup')
+    sample = {'phase': phase if phase in phases else 'unknown', 'pid': None,
+              'status': 'unavailable', 'observed_at_unix_ms': None}
+    try:
+        pid = read_pid()
+        if pid is None:
+            sample['status'] = 'absent'
+        elif type(pid) is int and 0 < pid < 2 ** 31:
+            sample.update(pid=pid, status='observed')
+        else:
+            sample['reason'] = 'invalid_pid'
+    except Exception:
+        # Never serialize command output or mask the primary playback failure.
+        sample['reason'] = 'pid_read_failed'
+    try:
+        timestamp = clock()
+        if type(timestamp) in (int, float) and math.isfinite(timestamp) and 0 <= timestamp < 10 ** 12:
+            sample['observed_at_unix_ms'] = int(timestamp * 1000)
+    except Exception:
+        pass
+    return sample
+
+
 def host_self_test():
     """Pure host checks: no ADB, fixture server, media generation or writes."""
     import unittest
@@ -536,6 +563,18 @@ def host_self_test():
 
     def observed(root, scope='actions'):
         return menu_observation(list(root.iter('node')), scope)
+
+    def isolated_video_and_cleanup():
+        # Compile only the real nested driver and cleanup; all device/file
+        # dependencies are replaced by host mocks in the tests below.
+        import ast
+        tree = ast.parse(Path(__file__).read_text(encoding='utf-8'))
+        main_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
+        video_node = next(n for n in main_node.body
+                          if isinstance(n, ast.FunctionDef) and n.name == 'start_video_fixture')
+        test_node = next(n for n in main_node.body if isinstance(n, ast.Try) and n.finalbody)
+        return (compile(ast.Module(body=[video_node], type_ignores=[]), '<host-video>', 'exec'),
+                compile(ast.Module(body=test_node.finalbody, type_ignores=[]), '<host-cleanup>', 'exec'))
 
     class DriverChecks(unittest.TestCase):
         def test_public_label_absolute_index_and_real_focus(self):
@@ -715,6 +754,112 @@ def host_self_test():
             with self.assertRaises(AssertionError):
                 browser_pid(output + b'u0_a1 126 1 0 0 0 0 S com.lantern.tvbrowser\n')
 
+        def test_process_observation_is_bounded_sanitized_and_nonfatal(self):
+            from unittest.mock import Mock
+            for value, status in ((123, 'observed'), (None, 'absent'),
+                                  (True, 'unavailable'), ('PRIVATE_PID', 'unavailable'),
+                                  (-1, 'unavailable'), (2 ** 31, 'unavailable')):
+                with self.subTest(value=value):
+                    sample = browser_process_observation(lambda: value, 'video_launch_complete', lambda: 1.25)
+                    self.assertEqual(sample['status'], status)
+                    self.assertEqual(sample['pid'], 123 if status == 'observed' else None)
+                    self.assertEqual(sample['observed_at_unix_ms'], 1250)
+                    self.assertNotIn('PRIVATE_', json.dumps(sample, allow_nan=False))
+            sample = browser_process_observation(Mock(side_effect=RuntimeError('PRIVATE_ADB_OUTPUT')),
+                                                 'PRIVATE_PHASE', Mock(side_effect=RuntimeError('PRIVATE_CLOCK')))
+            self.assertEqual(sample, {'phase': 'unknown', 'pid': None, 'status': 'unavailable',
+                                     'reason': 'pid_read_failed', 'observed_at_unix_ms': None})
+            for timestamp in (True, float('nan'), float('inf'), -1, 10 ** 12, 'PRIVATE_TIMESTAMP'):
+                self.assertIsNone(browser_process_observation(lambda: 123, 'initial_launch_complete',
+                                                             lambda: timestamp)['observed_at_unix_ms'])
+
+        def test_actual_video_captures_before_cleanup_without_replacing_failure_or_legacy_pid(self):
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            video_code, cleanup_code = isolated_video_and_cleanup()
+            for fail_at in (None, 'open', 'initial_playback', 'continued_playback'):
+                for diagnostic_fails in (False, True):
+                    with self.subTest(fail_at=fail_at, diagnostic_fails=diagnostic_fails):
+                        events, saved_reports = [], []
+                        current_pid = [111]
+                        primary = RuntimeError('PRIMARY_PLAYBACK_FAILURE')
+                        report = {'result': 'PASS' if fail_at is None else 'FAIL',
+                                  'pid_before': None, 'pid_after': 111,
+                                  'pid_after_phase': 'test_body_complete_before_cleanup'}
+
+                        def read_pid():
+                            events.append(('read_pid', current_pid[0]))
+                            if diagnostic_fails and current_pid[0] == 111:
+                                raise RuntimeError('PRIVATE_DIAGNOSTIC_OUTPUT')
+                            return current_pid[0]
+
+                        def open_page(path):
+                            events.append(('open', path))
+                            if fail_at == 'open' and path == '/video':
+                                raise primary
+                            current_pid[0] = 111
+                            return {}
+
+                        def fake_adb(*parts):
+                            events.append(('adb', parts))
+                            if parts[:3] == ('shell', 'am', 'force-stop'):
+                                current_pid[0] = None
+                            elif parts[:3] == ('shell', 'am', 'start'):
+                                current_pid[0] = 222
+
+                        class ReportSink:
+                            def __truediv__(self, name):
+                                return self
+
+                            def write_text(self, value, encoding):
+                                saved_reports.append(json.loads(value))
+
+                        waits = [{}, {}]
+                        if fail_at in ('initial_playback', 'continued_playback'):
+                            waits[0 if fail_at == 'initial_playback' else 1] = primary
+                        namespace = {'result': report, 'latest': {}, 'open_page': open_page,
+                            'read_browser_pid': read_pid, 'browser_process_observation': browser_process_observation,
+                            'safe_media_sample': safe_media_sample, 'viewport_bounds': lambda: (),
+                            'native_target': lambda *a: (), 'move_to': lambda *a: None,
+                            'key': lambda *a: events.append(('key', a)),
+                            'wait_next_report': lambda *a: {}, 'wait': Mock(side_effect=waits),
+                            'video_progress_matches': video_progress_matches, 'original_mode': 0,
+                            'args': SimpleNamespace(keep_process=False, output_prefix=''),
+                            'adb': fake_adb, 'mode': lambda *a: None, 'wait_browser_window': lambda: None,
+                            'reverse_added': False, 'port': '0',
+                            'server': SimpleNamespace(shutdown=lambda: None, server_close=lambda: None),
+                            'OUT': ReportSink(), 'json': json, 'time': SimpleNamespace(sleep=lambda *a: None),
+                            'primary_error': primary if fail_at else None}
+                        exec(video_code, namespace)
+                        if fail_at:
+                            with self.assertRaises(RuntimeError) as caught:
+                                namespace['start_video_fixture']('host fixture', driver='cursor')
+                            self.assertIs(caught.exception, primary)
+                            events.append(('outer_failure_screenshot',))
+                        else:
+                            self.assertEqual(namespace['start_video_fixture']('host fixture', driver='cursor'), {})
+                        sample = report['video_start_diagnostics'][0]
+                        ending = sample['process_at_observation_end']
+                        self.assertEqual(ending['phase'], 'video_observation_'
+                                         + ('fail' if fail_at else 'pass') + '_before_cleanup')
+                        self.assertEqual(ending['pid'], None if diagnostic_fails else 111)
+                        self.assertEqual(ending['status'], 'unavailable' if diagnostic_fails else 'observed')
+                        self.assertEqual('process_after_video_launch' in sample, fail_at != 'open')
+                        if fail_at != 'open':
+                            self.assertEqual(sample['process_after_video_launch']['phase'], 'video_launch_complete')
+                        if fail_at:
+                            screenshot_index = events.index(('outer_failure_screenshot',))
+                            self.assertEqual(events[screenshot_index - 1], ('read_pid', 111))
+                        exec(cleanup_code, namespace)
+                        self.assertEqual(report['process_before_cleanup']['pid'], None if diagnostic_fails else 111)
+                        self.assertEqual(report['process_before_cleanup']['phase'], 'test_body_end_before_cleanup')
+                        self.assertEqual(report['pid_after'], 222)
+                        self.assertEqual(report['pid_after_phase'], 'cleanup_final')
+                        self.assertEqual(ending['pid'], None if diagnostic_fails else 111)
+                        self.assertNotIn('cleanup_errors', report)
+                        self.assertEqual(len(saved_reports), 1)
+                        self.assertNotIn('PRIVATE_', json.dumps(saved_reports, allow_nan=False))
+
         def test_proxy_checkbox_accepts_disabled_exact_native_control(self):
             root = ET.Element('hierarchy')
             ET.SubElement(root, 'node', {'class': 'android.widget.TextView',
@@ -820,6 +965,8 @@ def main():
         result.setdefault('video_start_diagnostics', []).append(samples)
         try:
             state = open_page('/video')
+            samples['process_after_video_launch'] = browser_process_observation(
+                read_browser_pid, 'video_launch_complete')
             samples['states'].append({'stage': 'opened_before_keys', 'metrics': safe_media_sample(state)})
             bounds = viewport_bounds() if driver == 'cursor' else None
             key(20)
@@ -844,6 +991,12 @@ def main():
             samples['result'] = 'FAIL'
             samples['states'].append({'stage': 'failure', 'metrics': safe_media_sample(latest.copy())})
             raise
+        finally:
+            # This runs before the outer failure screenshot and any force-stop,
+            # restore/relaunch or reverse removal in main's cleanup.
+            samples['process_at_observation_end'] = browser_process_observation(
+                read_browser_pid, 'video_observation_'
+                + ('pass' if samples['result'] == 'PASS' else 'fail') + '_before_cleanup')
 
     def page_action_navigation_check():
         open_page('/plain')
@@ -1406,12 +1559,14 @@ def main():
               'only_pointer': args.only_pointer, 'skipped_pointer_checks': args.skip_pointer,
               'only_video': args.only_video, 'same_process_requested': args.keep_process,
               'pid_before': None, 'pid_after': None,
+              'pid_before_phase': 'not_observed', 'pid_after_phase': 'not_observed',
               'scope': 'single_video_sentinel' if args.only_video else 'navigation_regression',
               'media_fixture': {'bytes': media_path.stat().st_size,
                                 'sha256': hashlib.sha256(media_path.read_bytes()).hexdigest()}}
     primary_error = None
     try:
         result['pid_before'] = read_browser_pid()
+        result['pid_before_phase'] = 'before_optional_force_stop'
         if args.keep_process:
             if result['pid_before'] is None:
                 raise AssertionError('--keep-process requires an already-running main browser process')
@@ -1421,6 +1576,8 @@ def main():
         adb('reverse', 'tcp:' + port, 'tcp:' + port)
         reverse_added = True
         open_page('/cards')
+        result['process_after_initial_launch'] = browser_process_observation(
+            read_browser_pid, 'initial_launch_complete')
         original_mode = read_mode()
         result['original_mode'] = ['tv', 'cursor', 'scroll'][original_mode]
         if args.only_video:
@@ -1520,6 +1677,7 @@ def main():
         if crash_after > crash_before:
             raise AssertionError('New browser crash during navigation checks')
         result['pid_after'] = read_browser_pid()
+        result['pid_after_phase'] = 'test_body_complete_before_cleanup'
         if args.keep_process and result['pid_after'] != result['pid_before']:
             raise AssertionError('Main browser PID changed during the requested same-process sentinel')
         passed('no additional browser crash record during navigation checks')
@@ -1536,6 +1694,8 @@ def main():
             result['screenshot_error'] = str(screenshot_error)
         raise
     finally:
+        result['process_before_cleanup'] = browser_process_observation(
+            read_browser_pid, 'test_body_end_before_cleanup')
         result['last_fixture_state'] = latest.copy()
         cleanup_errors = []
         try:
@@ -1575,6 +1735,7 @@ def main():
                 cleanup_errors.append(label + ': ' + str(error))
         try:
             result['pid_after'] = read_browser_pid()
+            result['pid_after_phase'] = 'cleanup_final'
             if args.keep_process:
                 result['same_process_verified'] = (result['pid_before'] is not None
                                                     and result['pid_before'] == result['pid_after'])
